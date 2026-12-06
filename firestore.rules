@@ -1,0 +1,44 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Scoped strictly to Rick & Lizz's shared couple space
+    match /couples/rick_lizz_2026_12_01 {
+      allow read, write: if true;
+
+      match /love_notes/{noteId} {
+        allow read, delete: if true;
+        allow create, update: if request.resource.data.text is string
+          && request.resource.data.text.size() <= 2000;
+      }
+
+      match /envelopes/{envelopeId} {
+        allow read, delete: if true;
+        allow create, update: if request.resource.data.title is string
+          && request.resource.data.content is string;
+      }
+
+      match /milestones/{milestoneId} {
+        allow read, delete: if true;
+        allow create, update: if request.resource.data.title is string
+          && request.resource.data.storyNote is string;
+      }
+
+      match /countdowns/{countdownId} {
+        allow read, delete: if true;
+        allow create, update: if request.resource.data.title is string
+          && request.resource.data.targetMillis is int;
+      }
+
+      match /album_photos/{photoId} {
+        allow read, delete: if true;
+        allow create, update: if request.resource.data.caption is string;
+      }
+    }
+
+    // Deny access to all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

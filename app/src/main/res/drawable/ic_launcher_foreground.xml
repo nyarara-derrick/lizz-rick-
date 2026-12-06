@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  CUSTOM PHOTO ICON SLOT:
+  To use your first selfie together as the app icon, drop your square photo
+  into app/src/main/res/drawable/couple_selfie.jpg and update android:drawable below!
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="66dp"
+        android:height="66dp"
+        android:drawable="@drawable/ic_us_app_icon_fg"
+        android:gravity="center" />
+</layer-list>

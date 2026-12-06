@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer glowing purple heart -->
+    <path
+        android:fillColor="#A855F7"
+        android:pathData="M54,78 C54,78 27,61 27,43 C27,34 34,28 42,28 C47.5,28 52,31.5 54,35.5 C56,31.5 60.5,28 66,28 C74,28 81,34 81,43 C81,61 54,78 54,78 Z" />
+    <!-- Inner lavender-pink heart highlight -->
+    <path
+        android:fillColor="#F0ABFC"
+        android:pathData="M54,70 C54,70 35,58 35,44.5 C35,38.5 39.5,34.5 45,34.5 C49,34.5 52.3,37 54,40 C55.7,37 59,34.5 63,34.5 C68.5,34.5 73,38.5 73,44.5 C73,58 54,70 54,70 Z" />
+</vector>

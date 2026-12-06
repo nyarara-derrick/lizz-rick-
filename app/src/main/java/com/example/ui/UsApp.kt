@@ -1,0 +1,367 @@
+package com.example.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.R
+import com.example.ui.components.CreatorConfirmDialog
+import com.example.ui.components.CreatorStudioSheet
+import com.example.ui.components.PlumVelvetBackground
+import com.example.ui.components.SettingsMigrationSheet
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LoveAlbumScreen
+import com.example.ui.screens.OpenWhenScreen
+import com.example.ui.screens.OurStoryScreen
+import com.example.ui.screens.PinLockScreen
+import com.example.ui.theme.CrispWhiteText
+import com.example.ui.theme.LavenderPinkHighlight
+import com.example.ui.theme.RoyalAmethystSurface
+import com.example.ui.theme.RoyalVioletContainer
+import com.example.ui.theme.SoftLilacText
+
+private data class UsTabDestination(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val UsTabs = listOf(
+    UsTabDestination(
+        route = "home",
+        labelRes = R.string.nav_home,
+        selectedIcon = Icons.Filled.Home,
+        unselectedIcon = Icons.Outlined.Home,
+        testTag = "tab_home"
+    ),
+    UsTabDestination(
+        route = "open_when",
+        labelRes = R.string.nav_open_when,
+        selectedIcon = Icons.Filled.MarkEmailRead,
+        unselectedIcon = Icons.Outlined.MarkEmailUnread,
+        testTag = "tab_open_when"
+    ),
+    UsTabDestination(
+        route = "our_story",
+        labelRes = R.string.nav_our_story,
+        selectedIcon = Icons.Filled.AutoStories,
+        unselectedIcon = Icons.Outlined.AutoStories,
+        testTag = "tab_our_story"
+    ),
+    UsTabDestination(
+        route = "love_album",
+        labelRes = R.string.nav_love_album,
+        selectedIcon = Icons.Filled.PhotoLibrary,
+        unselectedIcon = Icons.Outlined.PhotoLibrary,
+        testTag = "tab_love_album"
+    )
+)
+
+@Composable
+fun UsApp(
+    viewModel: UsViewModel = viewModel()
+) {
+    val isUnlocked by viewModel.isUnlocked.collectAsStateWithLifecycle()
+    val enteredPin by viewModel.enteredPin.collectAsStateWithLifecycle()
+    val pinErrorMessage by viewModel.pinErrorMessage.collectAsStateWithLifecycle()
+    val pinShakeTrigger by viewModel.pinShakeTrigger.collectAsStateWithLifecycle()
+
+    AnimatedContent(
+        targetState = isUnlocked,
+        transitionSpec = {
+            (fadeIn(tween(420)) + scaleIn(initialScale = 0.96f, animationSpec = tween(420))) togetherWith
+                fadeOut(tween(260))
+        },
+        label = "pin_to_main_transition"
+    ) { unlocked ->
+        if (!unlocked) {
+            PinLockScreen(
+                enteredPin = enteredPin,
+                errorMessage = pinErrorMessage,
+                shakeTrigger = pinShakeTrigger,
+                onDigitPress = viewModel::onPinDigit,
+                onBackspacePress = viewModel::onPinBackspace
+            )
+        } else {
+            MainUsScaffold(viewModel = viewModel)
+        }
+    }
+}
+
+@Composable
+private fun MainUsScaffold(
+    viewModel: UsViewModel
+) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: "home"
+
+    val nowMillis by viewModel.nowMillis.collectAsStateWithLifecycle()
+    val countdowns by viewModel.countdowns.collectAsStateWithLifecycle()
+    val loveNotes by viewModel.loveNotes.collectAsStateWithLifecycle()
+    val favoriteLoveNotes by viewModel.favoriteLoveNotes.collectAsStateWithLifecycle()
+    val drawnNote by viewModel.drawnNote.collectAsStateWithLifecycle()
+    val isJarEmptyDialogVisible by viewModel.isJarEmptyDialogVisible.collectAsStateWithLifecycle()
+    val envelopes by viewModel.envelopes.collectAsStateWithLifecycle()
+    val milestones by viewModel.milestones.collectAsStateWithLifecycle()
+    val albumSlides by viewModel.albumSlides.collectAsStateWithLifecycle()
+    val backgroundMusicPath by viewModel.backgroundMusicPath.collectAsStateWithLifecycle()
+    val isSlideshowMusicPlaying by viewModel.isSlideshowMusicPlaying.collectAsStateWithLifecycle()
+    val voicePlaybackState by viewModel.voicePlaybackState.collectAsStateWithLifecycle()
+    val isRecordingVoice by viewModel.isRecordingVoice.collectAsStateWithLifecycle()
+    val recordingElapsedMs by viewModel.recordingElapsedMs.collectAsStateWithLifecycle()
+    val selectedAppIconKey by viewModel.selectedAppIconKey.collectAsStateWithLifecycle()
+    val migrationStatus by viewModel.migrationStatus.collectAsStateWithLifecycle()
+    val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
+
+    var showCreatorConfirm by remember { mutableStateOf(false) }
+    var showCreatorStudio by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+
+    val navigateToTab: (String) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    PlumVelvetBackground {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
+
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                bottomBar = {
+                    if (!useRail) {
+                        NavigationBar(
+                            containerColor = RoyalAmethystSurface.copy(alpha = 0.96f),
+                            tonalElevation = 8.dp,
+                            windowInsets = WindowInsets.navigationBars
+                        ) {
+                            UsTabs.forEach { tab ->
+                                val selected = currentRoute == tab.route
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateToTab(tab.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.labelRes)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(tab.labelRes),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = CrispWhiteText,
+                                        selectedTextColor = LavenderPinkHighlight,
+                                        indicatorColor = RoyalVioletContainer,
+                                        unselectedIconColor = SoftLilacText,
+                                        unselectedTextColor = SoftLilacText
+                                    ),
+                                    modifier = Modifier.testTag(tab.testTag)
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (useRail) {
+                        NavigationRail(
+                            containerColor = RoyalAmethystSurface.copy(alpha = 0.96f)
+                        ) {
+                            UsTabs.forEach { tab ->
+                                val selected = currentRoute == tab.route
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { navigateToTab(tab.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.labelRes)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(tab.labelRes),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = CrispWhiteText,
+                                        selectedTextColor = LavenderPinkHighlight,
+                                        indicatorColor = RoyalVioletContainer,
+                                        unselectedIconColor = SoftLilacText,
+                                        unselectedTextColor = SoftLilacText
+                                    ),
+                                    modifier = Modifier.testTag(tab.testTag)
+                                )
+                            }
+                        }
+                    }
+
+                    NavHost(
+                        navController = navController,
+                        startDestination = "home",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        composable("home") {
+                            HomeScreen(
+                                nowMillis = nowMillis,
+                                countdowns = countdowns,
+                                loveNotes = loveNotes,
+                                favoriteLoveNotes = favoriteLoveNotes,
+                                drawnNote = drawnNote,
+                                isJarEmptyDialogVisible = isJarEmptyDialogVisible,
+                                syncStatus = syncStatus,
+                                onDrawNote = viewModel::drawRandomLoveNote,
+                                onDismissNote = viewModel::clearDrawnNote,
+                                onToggleFavoriteNote = viewModel::toggleFavoriteLoveNote,
+                                onResetLoveJar = viewModel::resetLoveJar,
+                                onDismissJarEmpty = viewModel::dismissJarEmptyDialog,
+                                onAddLoveNote = viewModel::addLoveNote,
+                                onSelectCountdown = viewModel::selectCountdown,
+                                onAddCountdown = viewModel::addCountdown,
+                                onUpdateCountdown = viewModel::updateCountdown,
+                                onDeleteCountdown = viewModel::deleteCountdown,
+                                onOpenSettings = { showSettingsSheet = true },
+                                onLongPressTitle = { showCreatorConfirm = true },
+                                contentPadding = innerPadding
+                            )
+                        }
+                        composable("open_when") {
+                            OpenWhenScreen(
+                                envelopes = envelopes,
+                                nowMillis = nowMillis,
+                                onEnvelopeOpened = viewModel::markEnvelopeOpened,
+                                onAddEnvelope = viewModel::addEnvelope,
+                                onUpdateEnvelope = viewModel::updateEnvelope,
+                                contentPadding = innerPadding
+                            )
+                        }
+                        composable("our_story") {
+                            OurStoryScreen(
+                                milestones = milestones,
+                                voicePlaybackState = voicePlaybackState,
+                                isRecordingVoice = isRecordingVoice,
+                                recordingElapsedMs = recordingElapsedMs,
+                                onStartVoiceRecording = viewModel::startVoiceRecording,
+                                onStopVoiceRecording = viewModel::stopVoiceRecording,
+                                onCancelVoiceRecording = viewModel::cancelVoiceRecording,
+                                onToggleVoicePlayback = viewModel::toggleVoicePlayback,
+                                onAddMilestone = viewModel::addMilestone,
+                                onDeleteMilestone = viewModel::deleteMilestone,
+                                contentPadding = innerPadding
+                            )
+                        }
+                        composable("love_album") {
+                            LoveAlbumScreen(
+                                slides = albumSlides,
+                                backgroundMusicPath = backgroundMusicPath,
+                                isMusicPlaying = isSlideshowMusicPlaying,
+                                onAddAlbumPhoto = viewModel::addAlbumPhoto,
+                                onDeleteAlbumPhoto = viewModel::deleteAlbumPhoto,
+                                onPickMusicUri = viewModel::pickBackgroundMusic,
+                                onUseBuiltInAmbientMusic = viewModel::useBuiltInAmbientMusic,
+                                onStartSlideshowMusic = viewModel::startSlideshowMusic,
+                                onToggleSlideshowMusic = viewModel::toggleSlideshowMusic,
+                                onStopSlideshowMusic = viewModel::stopSlideshowMusic,
+                                contentPadding = innerPadding
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSettingsSheet) {
+        SettingsMigrationSheet(
+            selectedIconKey = selectedAppIconKey,
+            migrationStatus = migrationStatus,
+            syncStatus = syncStatus,
+            onSyncNow = viewModel::triggerManualSync,
+            onSelectAppIcon = viewModel::changeAppIcon,
+            onExportVault = viewModel::exportVault,
+            onImportVault = viewModel::importVault,
+            onClearMigrationStatus = viewModel::clearMigrationStatus,
+            onDismiss = { showSettingsSheet = false }
+        )
+    }
+
+    if (showCreatorConfirm) {
+        CreatorConfirmDialog(
+            onConfirm = {
+                showCreatorConfirm = false
+                showCreatorStudio = true
+            },
+            onDismiss = { showCreatorConfirm = false }
+        )
+    }
+
+    if (showCreatorStudio) {
+        CreatorStudioSheet(
+            onAddLoveNote = viewModel::addLoveNote,
+            onAddEnvelope = viewModel::addEnvelope,
+            onDismiss = { showCreatorStudio = false }
+        )
+    }
+}

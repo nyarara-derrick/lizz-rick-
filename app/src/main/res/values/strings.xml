@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">Us</string>
+    <string name="pin_title">For Lizz &amp; Rick</string>
+    <string name="pin_subtitle">Enter our special date to unlock</string>
+    <string name="pin_error">Not quite, try our special day (0112)</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_open_when">Open When...</string>
+    <string name="nav_our_story">Our Story</string>
+    <string name="nav_love_album">Love Album</string>
+    <string name="together_since_badge">Together since December 1, 2026</string>
+    <string name="reunion_countdown_title">Until I\'m Back in Your Arms</string>
+    <string name="love_jar_title">The Love Jar</string>
+    <string name="love_jar_hint">Tap the jar for an unread note</string>
+    <string name="add_note_action">+ Add Note</string>
+    <string name="draw_another">Draw Another</string>
+    <string name="copy_note">Copy</string>
+    <string name="copied_feedback">Copied to clipboard</string>
+    <string name="open_when_title">Open When...</string>
+    <string name="open_when_subtitle">Sealed letters written just for you</string>
+    <string name="new_envelope_action">New Envelope</string>
+    <string name="our_story_title">Our Story</string>
+    <string name="our_story_subtitle">Every chapter we write together</string>
+    <string name="add_major_moment">Add Major Moment</string>
+    <string name="love_album_title">Love Album</string>
+    <string name="love_album_subtitle">Our memories in motion</string>
+    <string name="play_slideshow">Play Cinematic Slideshow</string>
+    <string name="creator_drawer_title">Rick\'s Creator Studio</string>
+</resources>

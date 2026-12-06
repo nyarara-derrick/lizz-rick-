@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Halo moon behind couple -->
+    <path
+        android:fillColor="#4C1D95"
+        android:pathData="M54,28 A22,22 0 1,1 53.9,28 Z" />
+    <!-- Left person silhouette (Rick) -->
+    <path
+        android:fillColor="#C084FC"
+        android:pathData="M43,43 A6,6 0 1,1 42.9,43 Z" />
+    <path
+        android:fillColor="#C084FC"
+        android:pathData="M31,74 C31,61 36,53 44,53 C49,53 52,57 53,63 L53,74 Z" />
+    <!-- Right person silhouette (Lizz) -->
+    <path
+        android:fillColor="#F0ABFC"
+        android:pathData="M65,44 A5.8,5.8 0 1,1 64.9,44 Z" />
+    <path
+        android:fillColor="#F0ABFC"
+        android:pathData="M55,74 L55,63 C56,57 59,54 64,54 C72,54 77,61 77,74 Z" />
+    <!-- Tiny heart between them -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M54,44 C54,44 49,40 49,37 C49,35.2 50.4,34 52,34 C53,34 53.6,34.6 54,35.3 C54.4,34.6 55,34 56,34 C57.6,34 59,35.2 59,37 C59,40 54,44 54,44 Z" />
+</vector>

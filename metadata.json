@@ -1,0 +1,6 @@
+{
+  "name": "Us",
+  "description": "A private romantic keepsake app for Rick and Lizz with a live reunion countdown, interactive Love Jar, Open When letters, and Our Story timeline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

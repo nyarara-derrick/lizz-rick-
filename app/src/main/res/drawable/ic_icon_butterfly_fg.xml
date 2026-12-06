@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left upper wing -->
+    <path
+        android:fillColor="#A855F7"
+        android:pathData="M53,52 C43,32 24,25 22,40 C20,51 34,58 53,55 Z" />
+    <!-- Right upper wing -->
+    <path
+        android:fillColor="#A855F7"
+        android:pathData="M55,52 C65,32 84,25 86,40 C88,51 74,58 55,55 Z" />
+    <!-- Left upper iridescent highlight -->
+    <path
+        android:fillColor="#F0ABFC"
+        android:pathData="M49,50 C41,37 29,33 28,42 C27,48 37,53 49,51 Z" />
+    <!-- Right upper iridescent highlight -->
+    <path
+        android:fillColor="#F0ABFC"
+        android:pathData="M59,50 C67,37 79,33 80,42 C81,48 71,53 59,51 Z" />
+    <!-- Left lower wing -->
+    <path
+        android:fillColor="#C084FC"
+        android:pathData="M53,56 C41,57 29,65 34,76 C38,83 49,76 53,61 Z" />
+    <!-- Right lower wing -->
+    <path
+        android:fillColor="#C084FC"
+        android:pathData="M55,56 C67,57 79,65 74,76 C70,83 59,76 55,61 Z" />
+    <!-- Butterfly body -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M54,40 C55.6,40 56.5,43 56.5,54 C56.5,65 55.4,71 54,71 C52.6,71 51.5,65 51.5,54 C51.5,43 52.4,40 54,40 Z" />
+    <!-- Left antenna -->
+    <path
+        android:strokeColor="#F0ABFC"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M53,41 C50,33 45,30 42,31" />
+    <!-- Right antenna -->
+    <path
+        android:strokeColor="#F0ABFC"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M55,41 C58,33 63,30 66,31" />
+</vector>

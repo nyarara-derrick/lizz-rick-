@@ -1,0 +1,51 @@
+package com.example
+
+import com.example.data.local.SeedData
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SeedDataTest {
+
+    @Test
+    fun loveNotes_hasExactly1000UniqueUnreadEntries() {
+        val notes = SeedData.generate1000LoveNotes()
+        assertEquals(1000, notes.size)
+        assertEquals((1..1000).toList(), notes.map { it.noteNumber })
+        assertEquals(1000, notes.map { it.text }.toSet().size)
+        assertEquals(1000, notes.map { it.remoteId }.filter { it.isNotBlank() }.toSet().size)
+        assertTrue(notes.all { it.text.isNotBlank() && !it.hasBeenOpened && !it.isFavorite })
+        assertTrue(SeedData.initialEnvelopes.all { it.remoteId.isNotBlank() })
+        assertTrue(SeedData.initialMilestones.all { it.remoteId.isNotBlank() })
+        assertTrue(SeedData.initialCountdowns.all { it.remoteId.isNotBlank() })
+    }
+
+    @Test
+    fun preloadedContent_hasZeroPastRelationshipMentions() {
+        val forbiddenTerms = listOf(
+            "ex-boyfriend",
+            "your ex",
+            "her ex",
+            "exes",
+            "broke up with",
+            "break up with",
+            "leaving him",
+            "left him",
+            "past relationship",
+            "previous boyfriend"
+        )
+
+        val allTexts = SeedData.generate1000LoveNotes().map { it.text } +
+            SeedData.initialEnvelopes.flatMap { listOf(it.title, it.content) } +
+            SeedData.initialMilestones.flatMap { listOf(it.title, it.storyNote) } +
+            SeedData.initialCountdowns.map { it.title }
+
+        allTexts.forEach { text ->
+            val lower = text.lowercase()
+            forbiddenTerms.forEach { forbidden ->
+                assertFalse("Found forbidden term '$forbidden' in: $text", lower.contains(forbidden))
+            }
+        }
+    }
+}
