@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "549244296262",
+    "project_id": "us-rick-lizz",
+    "storage_bucket": "us-rick-lizz.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:549244296262:android:c9e41433ad38cb30ca3e47",
+        "android_client_info": {
+          "package_name": "com.aistudio.uslove.rlxmva"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCWxhHzgSB_0m-2vquwgwXYUpE82w1be-4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
