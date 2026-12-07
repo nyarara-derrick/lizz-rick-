@@ -64,4 +64,9 @@ object TimeUtils {
             append(String.format(Locale.US, "%02dh %02dm %02ds", parts.hours, parts.minutes, parts.seconds))
         }
     }
+
+    fun formatMessageTime(millis: Long): String {
+        val formatter = SimpleDateFormat("MMM d • h:mm a", Locale.getDefault())
+        return formatter.format(Date(millis))
+    }
 }

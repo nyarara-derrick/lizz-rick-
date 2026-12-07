@@ -34,6 +34,19 @@ service cloud.firestore {
         allow read, delete: if true;
         allow create, update: if request.resource.data.caption is string;
       }
+
+      match /messages/{messageId} {
+        allow read, delete: if true;
+        allow create, update: if request.resource.data.sender in ['Rick', 'Lizz']
+          && request.resource.data.mediaType in ['text', 'image', 'audio']
+          && request.resource.data.timestamp is int;
+      }
+
+      match /calls/{callDocId} {
+        allow read, delete: if true;
+        allow create, update: if request.resource.data.status in ['idle', 'ringing', 'active', 'ended']
+          && request.resource.data.callType in ['audio', 'video'];
+      }
     }
 
     // Deny access to all other paths

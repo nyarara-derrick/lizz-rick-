@@ -217,6 +217,25 @@ interface UsDao {
     @Query("DELETE FROM album_photos")
     suspend fun clearAlbumPhotos()
 
+    // Private Couple DMs
+    @Query("SELECT * FROM chat_messages WHERE isDeleted = 0 ORDER BY timestamp ASC, id ASC")
+    fun observeChatMessages(): Flow<List<ChatMessageEntity>>
+
+    @Query("SELECT * FROM chat_messages WHERE remoteId = :remoteId LIMIT 1")
+    suspend fun getChatMessageByRemoteId(remoteId: String): ChatMessageEntity?
+
+    @Query("SELECT * FROM chat_messages WHERE pendingSync = 1")
+    suspend fun getPendingChatMessages(): List<ChatMessageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertChatMessage(message: ChatMessageEntity): Long
+
+    @Update
+    suspend fun updateChatMessage(message: ChatMessageEntity)
+
+    @Query("UPDATE chat_messages SET pendingSync = 0 WHERE id = :id")
+    suspend fun clearChatMessagePending(id: Int)
+
     // Pending count for UI sync status indicator
     @Query(
         """
@@ -225,7 +244,8 @@ interface UsDao {
             (SELECT COUNT(*) FROM envelopes WHERE pendingSync = 1) +
             (SELECT COUNT(*) FROM story_milestones WHERE pendingSync = 1) +
             (SELECT COUNT(*) FROM countdowns WHERE pendingSync = 1) +
-            (SELECT COUNT(*) FROM album_photos WHERE pendingSync = 1)
+            (SELECT COUNT(*) FROM album_photos WHERE pendingSync = 1) +
+            (SELECT COUNT(*) FROM chat_messages WHERE pendingSync = 1)
         )
         """
     )

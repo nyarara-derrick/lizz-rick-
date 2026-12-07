@@ -1,0 +1,61 @@
+package com.example
+
+import com.example.rtc.AgoraJoinTokenResolution
+import com.example.rtc.AgoraRtcTokenGenerator
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AgoraRtcTokenGeneratorTest {
+    private val sampleAppId = "970CA35de60c44645bbae8a215061b33"
+    private val sampleCert = "5CFd2fd1755d40ecb72977518be15d3b"
+
+    @Test
+    fun buildRtcToken_generatesAccessToken2Format007() {
+        val token = AgoraRtcTokenGenerator.buildRtcToken(
+            appId = sampleAppId,
+            appCertificate = sampleCert,
+            channelName = "us_rick_lizz_call",
+            uid = 0,
+            tokenExpireSeconds = 86_400,
+            privilegeExpireSeconds = 86_400
+        )
+
+        assertTrue("Expected AccessToken2 v007 prefix, got: $token", token.startsWith("007"))
+        assertTrue("Expected non-trivial token length", token.length > 40)
+    }
+
+    @Test
+    fun resolveJoinToken_prefersOnDeviceCertificateOverTempToken() {
+        val resolution = AgoraRtcTokenGenerator.resolveJoinToken(
+            appId = sampleAppId,
+            appCertificate = sampleCert,
+            tempToken = "legacy_temp_token",
+            channelName = "us_rick_lizz_call",
+            uid = 0
+        )
+
+        assertTrue(resolution is AgoraJoinTokenResolution.Generated)
+        val generated = resolution as AgoraJoinTokenResolution.Generated
+        assertTrue(generated.token.startsWith("007"))
+    }
+
+    @Test
+    fun resolveJoinToken_fallsBackCleanlyWhenCertificateMissing() {
+        val tempFallback = AgoraRtcTokenGenerator.resolveJoinToken(
+            appId = sampleAppId,
+            appCertificate = "",
+            tempToken = "temp_token_value",
+            channelName = "us_rick_lizz_call"
+        )
+        assertEquals(AgoraJoinTokenResolution.TempTokenFallback("temp_token_value"), tempFallback)
+
+        val testingMode = AgoraRtcTokenGenerator.resolveJoinToken(
+            appId = sampleAppId,
+            appCertificate = AgoraRtcTokenGenerator.PLACEHOLDER_APP_CERTIFICATE,
+            tempToken = "",
+            channelName = "us_rick_lizz_call"
+        )
+        assertEquals(AgoraJoinTokenResolution.TestingMode, testingMode)
+    }
+}

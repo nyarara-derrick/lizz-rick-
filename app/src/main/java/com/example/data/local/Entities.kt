@@ -81,3 +81,19 @@ data class AlbumPhotoEntity(
     val isDeleted: Boolean = false,
     val pendingSync: Boolean = false
 )
+
+@Entity(tableName = "chat_messages")
+data class ChatMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val remoteId: String = "",
+    val sender: String = "Rick",
+    val text: String = "",
+    val mediaUrl: String? = null,
+    val mediaData: String? = null,
+    val localMediaPath: String? = null,
+    val mediaType: String = "text",
+    val voiceDurationMs: Long = 0L,
+    val timestamp: Long = System.currentTimeMillis(),
+    val isDeleted: Boolean = false,
+    val pendingSync: Boolean = false
+)

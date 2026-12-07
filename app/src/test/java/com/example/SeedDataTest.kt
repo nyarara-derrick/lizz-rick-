@@ -48,4 +48,17 @@ class SeedDataTest {
             }
         }
     }
+
+    @Test
+    fun chatThemes_containsExpectedSyncedThemes() {
+        val ids = com.example.ui.theme.ChatThemes.all.map { it.id }
+        assertTrue(ids.contains("royal_purple_butterfly"))
+        assertTrue(ids.contains("velvet_plum"))
+        assertTrue(ids.contains("lavender_mist"))
+        assertTrue(ids.contains("midnight_rose"))
+        assertEquals(
+            com.example.ui.theme.ChatThemes.RoyalPurpleButterfly,
+            com.example.ui.theme.ChatThemes.byId("unknown_theme")
+        )
+    }
 }

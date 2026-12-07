@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import android.net.Uri
+import android.widget.FrameLayout
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.RecordedVoiceNote
@@ -11,6 +12,7 @@ import com.example.audio.VoicePlaybackState
 import com.example.audio.VoiceRecorderManager
 import com.example.data.UsRepository
 import com.example.data.VaultMigrationSummary
+import com.example.data.local.ChatMessageEntity
 import com.example.data.local.CountdownEntity
 import com.example.data.local.EnvelopeEntity
 import com.example.data.local.LoveNoteEntity
@@ -18,7 +20,12 @@ import com.example.data.local.ReunionPreferences
 import com.example.data.local.SeedData
 import com.example.data.local.StoryMilestoneEntity
 import com.example.data.local.UsDatabase
+import com.example.data.remote.CallSessionState
 import com.example.data.remote.SyncStatusUi
+import com.example.media.ChatMediaHelper
+import com.example.rtc.AgoraCallManager
+import com.example.rtc.AgoraEngineUiState
+import com.example.ui.theme.ChatThemes
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,6 +36,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 data class LoveAlbumSlide(
     val key: String,
@@ -52,6 +60,7 @@ class UsViewModel(application: Application) : AndroidViewModel(application) {
     val voiceRecorder = VoiceRecorderManager(application, viewModelScope)
     val storyAudioPlayer = StoryAudioPlayer(viewModelScope)
     val slideshowMusicPlayer = SlideshowMusicPlayer(viewModelScope)
+    val agoraCallManager = AgoraCallManager(application, viewModelScope)
 
     init {
         val database = UsDatabase.getInstance(application)
@@ -59,6 +68,19 @@ class UsViewModel(application: Application) : AndroidViewModel(application) {
         repository = UsRepository(application, database.usDao(), prefs, viewModelScope)
         viewModelScope.launch {
             repository.ensureSeeded()
+        }
+        viewModelScope.launch {
+            repository.callSessionState.collect { session ->
+                if (session.status == CallSessionState.STATUS_ENDED ||
+                    session.status == CallSessionState.STATUS_IDLE
+                ) {
+                    if (agoraCallManager.state.value.isInChannel ||
+                        agoraCallManager.state.value.elapsedSeconds > 0L
+                    ) {
+                        agoraCallManager.leaveCall()
+                    }
+                }
+            }
         }
     }
 
@@ -166,12 +188,34 @@ class UsViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = ReunionPreferences.ICON_BUTTERFLY
     )
 
+    val chatMessages: StateFlow<List<ChatMessageEntity>> = repository.chatMessages.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = emptyList()
+    )
+
+    val chatThemeId: StateFlow<String> = repository.chatThemeId.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = ChatThemes.RoyalPurpleButterfly.id
+    )
+
+    val activeSender: StateFlow<String> = repository.activeSender.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = "Rick"
+    )
+
     val syncStatus: StateFlow<SyncStatusUi> = repository.syncStatus
+    val callSessionState: StateFlow<CallSessionState> = repository.callSessionState
+    val chatMediaError: StateFlow<String?> = repository.chatMediaError
+    val agoraState: StateFlow<AgoraEngineUiState> = agoraCallManager.state
 
     // Audio states
     val voicePlaybackState: StateFlow<VoicePlaybackState> = storyAudioPlayer.state
     val isRecordingVoice: StateFlow<Boolean> = voiceRecorder.isRecording
     val recordingElapsedMs: StateFlow<Long> = voiceRecorder.elapsedMs
+    val autoCompletedVoiceNote: StateFlow<RecordedVoiceNote?> = voiceRecorder.autoCompletedNote
     val isSlideshowMusicPlaying: StateFlow<Boolean> = slideshowMusicPlayer.isPlaying
 
     // Love Jar active drawn note + exhausted state
@@ -453,11 +497,130 @@ class UsViewModel(application: Application) : AndroidViewModel(application) {
         repository.syncNow()
     }
 
+    // Private Couple DMs & Themes
+    fun setActiveSender(sender: String) {
+        viewModelScope.launch {
+            repository.setActiveSender(sender)
+        }
+    }
+
+    fun selectChatTheme(themeId: String) {
+        viewModelScope.launch {
+            repository.selectChatTheme(themeId)
+        }
+    }
+
+    fun sendChatText(text: String) {
+        val sender = activeSender.value
+        viewModelScope.launch {
+            repository.sendTextMessage(sender, text)
+        }
+    }
+
+    fun sendChatImage(uri: Uri, caption: String = "") {
+        val sender = activeSender.value
+        viewModelScope.launch {
+            repository.sendImageMessage(sender, uri, caption)
+        }
+    }
+
+    fun sendChatVoice(filePath: String, durationMs: Long) {
+        val sender = activeSender.value
+        viewModelScope.launch {
+            repository.sendVoiceMessage(sender, filePath, durationMs)
+        }
+    }
+
+    fun consumeAutoCompletedVoiceNote() {
+        voiceRecorder.consumeAutoCompletedNote()
+    }
+
+    fun toggleChatVoicePlayback(message: ChatMessageEntity) {
+        viewModelScope.launch {
+            val resolvedPath = ChatMediaHelper.ensureAudioFilePath(
+                context = getApplication(),
+                remoteId = message.remoteId,
+                localMediaPath = message.localMediaPath,
+                mediaData = message.mediaData
+            ) ?: message.mediaUrl
+            if (!resolvedPath.isNullOrBlank()) {
+                storyAudioPlayer.togglePlayPause(resolvedPath, message.voiceDurationMs)
+            }
+        }
+    }
+
+    fun clearChatMediaError() {
+        repository.clearChatMediaError()
+    }
+
+    fun clearVoicePlaybackError() {
+        storyAudioPlayer.clearError()
+    }
+
+    // Audio & Video Calling (Agora + Firestore Signaling)
+    fun startOutgoingCall(isVideo: Boolean) {
+        val caller = activeSender.value
+        val callee = if (caller == "Lizz") "Rick" else "Lizz"
+        val now = System.currentTimeMillis()
+        val session = CallSessionState(
+            callId = "call_${UUID.randomUUID()}",
+            channelName = CallSessionState.DEFAULT_CHANNEL_NAME,
+            caller = caller,
+            callee = callee,
+            callType = if (isVideo) CallSessionState.CALL_TYPE_VIDEO else CallSessionState.CALL_TYPE_AUDIO,
+            status = CallSessionState.STATUS_RINGING,
+            startedAt = now,
+            updatedAt = now
+        )
+        viewModelScope.launch {
+            repository.updateCallState(session)
+            agoraCallManager.joinCall(session.channelName, isVideo = isVideo)
+        }
+    }
+
+    fun acceptIncomingCall() {
+        val current = callSessionState.value
+        if (current.status != CallSessionState.STATUS_RINGING) return
+        val isVideo = current.callType == CallSessionState.CALL_TYPE_VIDEO
+        val updated = current.copy(
+            status = CallSessionState.STATUS_ACTIVE,
+            updatedAt = System.currentTimeMillis()
+        )
+        viewModelScope.launch {
+            repository.updateCallState(updated)
+            agoraCallManager.joinCall(updated.channelName, isVideo = isVideo)
+        }
+    }
+
+    fun declineOrEndCall() {
+        val current = callSessionState.value
+        agoraCallManager.leaveCall()
+        val ended = current.copy(
+            status = CallSessionState.STATUS_ENDED,
+            updatedAt = System.currentTimeMillis()
+        )
+        viewModelScope.launch {
+            repository.updateCallState(ended)
+        }
+    }
+
+    fun toggleCallMute() = agoraCallManager.toggleMute()
+
+    fun toggleCallSpeaker() = agoraCallManager.toggleSpeaker()
+
+    fun switchCallCamera() = agoraCallManager.switchCamera()
+
+    fun bindLocalCallVideo(container: FrameLayout) = agoraCallManager.bindLocalVideo(container)
+
+    fun bindRemoteCallVideo(uid: Int, container: FrameLayout) =
+        agoraCallManager.bindRemoteVideo(uid, container)
+
     override fun onCleared() {
         super.onCleared()
         repository.stopSync()
         storyAudioPlayer.stop()
         slideshowMusicPlayer.stop()
         voiceRecorder.cancelRecording()
+        agoraCallManager.destroy()
     }
 }
