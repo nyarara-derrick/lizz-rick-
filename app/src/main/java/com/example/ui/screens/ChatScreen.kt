@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -10,6 +11,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -72,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -96,6 +99,8 @@ import com.example.ui.theme.CrispWhiteText
 import com.example.ui.theme.ErrorBlush
 import com.example.ui.theme.RoyalAmethystSurface
 import com.example.ui.theme.SoftLilacText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -792,14 +797,25 @@ fun ChatScreen(
                     .clickable { previewImageModel = null },
                 contentAlignment = Alignment.Center
             ) {
-                AsyncImage(
-                    model = model,
-                    contentDescription = "Shared photo preview",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp)
-                )
+                if (model is Bitmap) {
+                    Image(
+                        bitmap = model.asImageBitmap(),
+                        contentDescription = "Shared photo preview",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp)
+                    )
+                } else {
+                    AsyncImage(
+                        model = model,
+                        contentDescription = "Shared photo preview",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp)
+                    )
+                }
                 IconButton(
                     onClick = { previewImageModel = null },
                     modifier = Modifier
@@ -892,15 +908,33 @@ private fun ChatMessageBubble(
                         val validLocalImage = remember(message.localMediaPath) {
                             message.localMediaPath?.takeIf { ChatMediaHelper.isLocalMediaAvailable(it) }
                         }
-                        val inlineBytes = remember(message.mediaData, validLocalImage) {
-                            if (validLocalImage == null) {
-                                ChatMediaHelper.decodeBase64ToBytes(message.mediaData)
+                        val decodedBitmap by produceState<Bitmap?>(
+                            initialValue = null,
+                            message.remoteId,
+                            message.mediaData
+                        ) {
+                            value = if (!message.mediaData.isNullOrBlank()) {
+                                withContext(Dispatchers.IO) {
+                                    ChatMediaHelper.decodeBase64ToBitmap(message.mediaData)
+                                }
                             } else {
                                 null
                             }
                         }
-                        val imageModel: Any? = validLocalImage ?: message.mediaUrl ?: inlineBytes
-                        if (imageModel != null) {
+                        val imageModel: Any? = decodedBitmap ?: validLocalImage ?: message.mediaUrl
+                        if (decodedBitmap != null) {
+                            val bmp = decodedBitmap!!
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Photo from ${message.sender}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 140.dp, max = 240.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onImageClick(bmp) }
+                            )
+                        } else if (imageModel != null) {
                             AsyncImage(
                                 model = imageModel,
                                 contentDescription = "Photo from ${message.sender}",

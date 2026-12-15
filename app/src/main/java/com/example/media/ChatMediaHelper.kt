@@ -22,7 +22,8 @@ data class CompressedMediaPayload(
 )
 
 object ChatMediaHelper {
-    const val MAX_MEDIA_BYTES = 250 * 1024 // 250 KB hard cap for Firestore document safety
+    const val MAX_MEDIA_BYTES = 250 * 1024 // 250 KB raw byte budget (~333 KB Base64)
+    const val MAX_BASE64_CHARS = 700 * 1024 // 700 KB strict Base64 cap so Firestore doc stays well below 1 MiB
     const val MAX_IMAGE_DIMENSION_PX = 600
     const val DEFAULT_JPEG_QUALITY = 60
     const val MAX_VOICE_DURATION_MS = 30_000
@@ -51,13 +52,16 @@ object ChatMediaHelper {
             )
             orientedBitmap.recycle()
 
-            val dir = File(context.filesDir, subfolder).apply {
+            val dir = File(context.cacheDir, subfolder).apply {
                 if (!exists()) mkdirs()
             }
             val outFile = File(dir, "${prefix}_${UUID.randomUUID()}.jpg")
             outFile.writeBytes(compressed)
 
             val base64 = Base64.encodeToString(compressed, Base64.NO_WRAP)
+            require(base64.length <= MAX_BASE64_CHARS) {
+                "Compressed photo Base64 (${base64.length / 1024} KB) exceeds 700 KB limit."
+            }
             CompressedMediaPayload(
                 localPathOrUri = Uri.fromFile(outFile).toString(),
                 base64Data = base64,
@@ -94,7 +98,11 @@ object ChatMediaHelper {
                 maxBytes = maxBytes
             )
             oriented.recycle()
-            Base64.encodeToString(compressed, Base64.NO_WRAP)
+            val base64 = Base64.encodeToString(compressed, Base64.NO_WRAP)
+            require(base64.length <= MAX_BASE64_CHARS) {
+                "Image Base64 exceeds 700 KB limit."
+            }
+            base64
         }
     }
 
@@ -111,7 +119,11 @@ object ChatMediaHelper {
         require(bytes.size <= maxBytes) {
             "Voice note is ${(bytes.size / 1024)} KB (limit is 250 KB). Keep notes under 30 seconds."
         }
-        Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        require(base64.length <= MAX_BASE64_CHARS) {
+            "Voice note Base64 exceeds 700 KB limit."
+        }
+        base64
     }
 
     fun compressBitmapWithinBudget(
@@ -173,11 +185,30 @@ object ChatMediaHelper {
         return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
     }
 
+    private fun stripDataUriPrefix(base64Data: String): String {
+        val trimmed = base64Data.trim()
+        val commaIndex = trimmed.indexOf(',')
+        return if (trimmed.startsWith("data:", ignoreCase = true) && commaIndex in 1..128) {
+            trimmed.substring(commaIndex + 1).trim()
+        } else {
+            trimmed
+        }
+    }
+
     fun decodeBase64ToBytes(base64Data: String?): ByteArray? {
         if (base64Data.isNullOrBlank()) return null
+        val clean = stripDataUriPrefix(base64Data)
+        if (clean.isEmpty()) return null
         return runCatching {
-            Base64.decode(base64Data, Base64.DEFAULT)
+            Base64.decode(clean, Base64.DEFAULT)
         }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    fun decodeBase64ToBitmap(base64Data: String?): Bitmap? {
+        val bytes = decodeBase64ToBytes(base64Data) ?: return null
+        return runCatching {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
     }
 
     suspend fun decodeBase64ToCacheFile(
@@ -187,10 +218,10 @@ object ChatMediaHelper {
         extension: String,
         asFileUri: Boolean
     ): String? = withContext(Dispatchers.IO) {
-        val dir = File(context.filesDir, "synced_media").apply {
+        val tempDir = File(context.cacheDir, "synced_media").apply {
             if (!exists()) mkdirs()
         }
-        val targetFile = File(dir, "$cacheKey$extension")
+        val targetFile = File(tempDir, "$cacheKey$extension")
         if (targetFile.exists() && targetFile.length() > 0L) {
             return@withContext if (asFileUri) Uri.fromFile(targetFile).toString() else targetFile.absolutePath
         }

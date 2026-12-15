@@ -19,9 +19,11 @@ import com.example.data.local.LoveNoteEntity
 import com.example.data.local.ReunionPreferences
 import com.example.data.local.SeedData
 import com.example.data.local.StoryMilestoneEntity
+import com.example.data.local.TruthOrDarePromptEntity
 import com.example.data.local.UsDatabase
 import com.example.data.remote.CallSessionState
 import com.example.data.remote.SyncStatusUi
+import com.example.data.remote.TruthOrDareActiveState
 import com.example.media.ChatMediaHelper
 import com.example.rtc.AgoraCallManager
 import com.example.rtc.AgoraEngineUiState
@@ -207,9 +209,19 @@ class UsViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     val syncStatus: StateFlow<SyncStatusUi> = repository.syncStatus
+    val syncErrorBanner: StateFlow<String?> = repository.syncErrorBanner
     val callSessionState: StateFlow<CallSessionState> = repository.callSessionState
+    val truthOrDarePrompts: StateFlow<List<TruthOrDarePromptEntity>> = repository.truthOrDarePrompts.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = emptyList()
+    )
+    val truthOrDareActiveState: StateFlow<TruthOrDareActiveState> = repository.truthOrDareActiveState
     val chatMediaError: StateFlow<String?> = repository.chatMediaError
     val agoraState: StateFlow<AgoraEngineUiState> = agoraCallManager.state
+
+    private val _localOutgoingCallId = MutableStateFlow<String?>(null)
+    val localOutgoingCallId: StateFlow<String?> = _localOutgoingCallId.asStateFlow()
 
     // Audio states
     val voicePlaybackState: StateFlow<VoicePlaybackState> = storyAudioPlayer.state
@@ -379,7 +391,8 @@ class UsViewModel(application: Application) : AndroidViewModel(application) {
         addedBy: String,
         imageUri: Uri?,
         voiceNotePath: String?,
-        voiceDurationMs: Long
+        voiceDurationMs: Long,
+        milestoneDateMillis: Long? = null
     ) {
         viewModelScope.launch {
             repository.addMilestone(
@@ -390,7 +403,8 @@ class UsViewModel(application: Application) : AndroidViewModel(application) {
                 addedBy = addedBy,
                 pickedImageUri = imageUri,
                 voiceNotePath = voiceNotePath,
-                voiceDurationMs = voiceDurationMs
+                voiceDurationMs = voiceDurationMs,
+                milestoneDateMillis = milestoneDateMillis
             )
         }
     }
@@ -557,13 +571,19 @@ class UsViewModel(application: Application) : AndroidViewModel(application) {
         storyAudioPlayer.clearError()
     }
 
+    fun clearSyncError() {
+        repository.clearSyncError()
+    }
+
     // Audio & Video Calling (Agora + Firestore Signaling)
     fun startOutgoingCall(isVideo: Boolean) {
         val caller = activeSender.value
         val callee = if (caller == "Lizz") "Rick" else "Lizz"
         val now = System.currentTimeMillis()
+        val callId = "call_${UUID.randomUUID()}"
+        _localOutgoingCallId.value = callId
         val session = CallSessionState(
-            callId = "call_${UUID.randomUUID()}",
+            callId = callId,
             channelName = CallSessionState.DEFAULT_CHANNEL_NAME,
             caller = caller,
             callee = callee,
@@ -574,7 +594,7 @@ class UsViewModel(application: Application) : AndroidViewModel(application) {
         )
         viewModelScope.launch {
             repository.updateCallState(session)
-            agoraCallManager.joinCall(session.channelName, isVideo = isVideo)
+            agoraCallManager.joinCall(CallSessionState.DEFAULT_CHANNEL_NAME, isVideo = isVideo)
         }
     }
 
@@ -582,18 +602,21 @@ class UsViewModel(application: Application) : AndroidViewModel(application) {
         val current = callSessionState.value
         if (current.status != CallSessionState.STATUS_RINGING) return
         val isVideo = current.callType == CallSessionState.CALL_TYPE_VIDEO
+        val targetChannel = current.channelName.ifBlank { CallSessionState.DEFAULT_CHANNEL_NAME }
         val updated = current.copy(
+            channelName = targetChannel,
             status = CallSessionState.STATUS_ACTIVE,
             updatedAt = System.currentTimeMillis()
         )
         viewModelScope.launch {
             repository.updateCallState(updated)
-            agoraCallManager.joinCall(updated.channelName, isVideo = isVideo)
+            agoraCallManager.joinCall(targetChannel, isVideo = isVideo)
         }
     }
 
     fun declineOrEndCall() {
         val current = callSessionState.value
+        _localOutgoingCallId.value = null
         agoraCallManager.leaveCall()
         val ended = current.copy(
             status = CallSessionState.STATUS_ENDED,
@@ -614,6 +637,35 @@ class UsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun bindRemoteCallVideo(uid: Int, container: FrameLayout) =
         agoraCallManager.bindRemoteVideo(uid, container)
+
+    // Shared Truth or Dare
+    fun pickTruthOrDare(type: String) {
+        val picker = activeSender.value
+        val currentDeck = truthOrDarePrompts.value
+        viewModelScope.launch {
+            repository.pickTruthOrDare(type = type, pickedBy = picker, currentDeck = currentDeck)
+        }
+    }
+
+    fun selectSpecificTruthOrDare(prompt: TruthOrDarePromptEntity) {
+        val picker = activeSender.value
+        viewModelScope.launch {
+            repository.selectSpecificTruthOrDare(prompt = prompt, pickedBy = picker)
+        }
+    }
+
+    fun addCustomTruthOrDare(type: String, prompt: String) {
+        val author = activeSender.value
+        viewModelScope.launch {
+            repository.addCustomTruthOrDare(type = type, prompt = prompt, addedBy = author)
+        }
+    }
+
+    fun deleteTruthOrDarePrompt(id: Int) {
+        viewModelScope.launch {
+            repository.deleteTruthOrDarePrompt(id)
+        }
+    }
 
     override fun onCleared() {
         super.onCleared()

@@ -13,7 +13,7 @@ object AgoraRtcTokenGenerator {
     const val PLACEHOLDER_APP_ID = "YOUR_AGORA_APP_ID"
     const val PLACEHOLDER_APP_CERTIFICATE = "YOUR_AGORA_APP_CERTIFICATE"
     const val PLACEHOLDER_TEMP_TOKEN = "YOUR_AGORA_TEMP_TOKEN"
-    const val DEFAULT_EXPIRE_SECONDS = 86_400 // 24 hours per fresh call session
+    const val DEFAULT_EXPIRE_SECONDS = 3600 // 3600s expiration per call session
 
     fun isConfiguredCredential(value: String?, placeholder: String): Boolean {
         val trimmed = value?.trim().orEmpty()

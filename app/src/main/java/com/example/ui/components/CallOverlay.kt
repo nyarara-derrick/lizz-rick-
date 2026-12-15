@@ -80,6 +80,7 @@ fun CallOverlay(
     callSession: CallSessionState,
     agoraState: AgoraEngineUiState,
     activeSender: String,
+    localOutgoingCallId: String? = null,
     onAcceptCall: () -> Unit,
     onDeclineOrEndCall: () -> Unit,
     onToggleMute: () -> Unit,
@@ -94,8 +95,11 @@ fun CallOverlay(
 
     val context = LocalContext.current
     val isVideo = callSession.callType == CallSessionState.CALL_TYPE_VIDEO
+    val isOutgoingFromThisDevice = !localOutgoingCallId.isNullOrBlank() &&
+        localOutgoingCallId == callSession.callId
     val isIncomingRinging = callSession.status == CallSessionState.STATUS_RINGING &&
-        callSession.caller != activeSender
+        !isOutgoingFromThisDevice &&
+        (localOutgoingCallId != null || callSession.caller != activeSender || callSession.callId.isNotBlank())
     val partnerName = if (callSession.caller == activeSender) callSession.callee else callSession.caller
 
     var permissionWarning by remember { mutableStateOf<String?>(null) }
@@ -311,12 +315,18 @@ fun CallOverlay(
                 }
 
                 val notice = permissionWarning ?: agoraState.statusMessage
+                val isErrorNotice = permissionWarning != null || agoraState.lastErrorCode != null
                 if (!notice.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = Color(0xCC23113D),
-                        border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth(0.72f)
+                        color = if (isErrorNotice) Color(0xE6581228) else Color(0xCC23113D),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isErrorNotice) ErrorBlush else ElectricLavender.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth(0.84f)
+                            .testTag("call_status_notice")
                     ) {
                         Text(
                             text = notice,

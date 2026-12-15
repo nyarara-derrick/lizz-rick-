@@ -2,32 +2,48 @@ package com.example.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -36,7 +52,10 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,7 +91,9 @@ import com.example.ui.screens.LoveAlbumScreen
 import com.example.ui.screens.OpenWhenScreen
 import com.example.ui.screens.OurStoryScreen
 import com.example.ui.screens.PinLockScreen
+import com.example.ui.screens.TruthOrDareScreen
 import com.example.ui.theme.CrispWhiteText
+import com.example.ui.theme.ErrorBlush
 import com.example.ui.theme.LavenderPinkHighlight
 import com.example.ui.theme.RoyalAmethystSurface
 import com.example.ui.theme.RoyalVioletContainer
@@ -121,6 +142,13 @@ private val UsTabs = listOf(
         selectedIcon = Icons.Filled.Forum,
         unselectedIcon = Icons.Outlined.Forum,
         testTag = "tab_chat"
+    ),
+    UsTabDestination(
+        route = "truth_or_dare",
+        labelRes = R.string.nav_truth_or_dare,
+        selectedIcon = Icons.Filled.Casino,
+        unselectedIcon = Icons.Outlined.Casino,
+        testTag = "tab_truth_or_dare"
     )
 )
 
@@ -197,13 +225,32 @@ private fun MainUsScaffold(
     val autoCompletedVoiceNote by viewModel.autoCompletedVoiceNote.collectAsStateWithLifecycle()
     val selectedAppIconKey by viewModel.selectedAppIconKey.collectAsStateWithLifecycle()
     val migrationStatus by viewModel.migrationStatus.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
+    val syncErrorBanner by viewModel.syncErrorBanner.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val chatThemeId by viewModel.chatThemeId.collectAsStateWithLifecycle()
     val activeSender by viewModel.activeSender.collectAsStateWithLifecycle()
     val chatMediaError by viewModel.chatMediaError.collectAsStateWithLifecycle()
     val callSessionState by viewModel.callSessionState.collectAsStateWithLifecycle()
+    val truthOrDarePrompts by viewModel.truthOrDarePrompts.collectAsStateWithLifecycle()
+    val truthOrDareActiveState by viewModel.truthOrDareActiveState.collectAsStateWithLifecycle()
     val agoraState by viewModel.agoraState.collectAsStateWithLifecycle()
+    val localOutgoingCallId by viewModel.localOutgoingCallId.collectAsStateWithLifecycle()
+
+    LaunchedEffect(syncErrorBanner) {
+        syncErrorBanner?.let { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    LaunchedEffect(agoraState.lastErrorCode, agoraState.statusMessage) {
+        val code = agoraState.lastErrorCode
+        val msg = agoraState.statusMessage
+        if (code != null && !msg.isNullOrBlank()) {
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        }
+    }
 
     var showCreatorConfirm by remember { mutableStateOf(false) }
     var showCreatorStudio by remember { mutableStateOf(false) }
@@ -226,6 +273,67 @@ private fun MainUsScaffold(
             Scaffold(
                 containerColor = Color.Transparent,
                 contentWindowInsets = WindowInsets.safeDrawing,
+                topBar = {
+                    AnimatedVisibility(
+                        visible = syncErrorBanner != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        syncErrorBanner?.let { errorMsg ->
+                            Surface(
+                                color = Color(0xEC5A1228),
+                                border = BorderStroke(1.dp, ErrorBlush),
+                                shape = RoundedCornerShape(16.dp),
+                                shadowElevation = 8.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("global_firestore_error_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ErrorOutline,
+                                        contentDescription = "Sync error",
+                                        tint = ErrorBlush,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = errorMsg,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = CrispWhiteText,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            viewModel.clearSyncError()
+                                            viewModel.triggerManualSync()
+                                        }
+                                    ) {
+                                        Text("Retry", color = LavenderPinkHighlight)
+                                    }
+                                    IconButton(
+                                        onClick = viewModel::clearSyncError,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Dismiss error",
+                                            tint = CrispWhiteText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
                 bottomBar = {
                     if (!useRail) {
                         NavigationBar(
@@ -331,6 +439,7 @@ private fun MainUsScaffold(
                                 latestChatMessage = chatMessages.lastOrNull(),
                                 totalChatCount = chatMessages.size,
                                 onOpenChat = { navigateToTab("chat") },
+                                onOpenTruthOrDare = { navigateToTab("truth_or_dare") },
                                 onStartCall = viewModel::startOutgoingCall,
                                 contentPadding = innerPadding
                             )
@@ -402,6 +511,20 @@ private fun MainUsScaffold(
                                 contentPadding = innerPadding
                             )
                         }
+                        composable("truth_or_dare") {
+                            TruthOrDareScreen(
+                                prompts = truthOrDarePrompts,
+                                activeState = truthOrDareActiveState,
+                                activeSender = activeSender,
+                                onSelectSender = viewModel::setActiveSender,
+                                onPickTruth = { viewModel.pickTruthOrDare(com.example.data.remote.TruthOrDareActiveState.TYPE_TRUTH) },
+                                onPickDare = { viewModel.pickTruthOrDare(com.example.data.remote.TruthOrDareActiveState.TYPE_DARE) },
+                                onSelectSpecificPrompt = viewModel::selectSpecificTruthOrDare,
+                                onAddCustomPrompt = viewModel::addCustomTruthOrDare,
+                                onDeletePrompt = viewModel::deleteTruthOrDarePrompt,
+                                contentPadding = innerPadding
+                            )
+                        }
                     }
                 }
             }
@@ -444,6 +567,7 @@ private fun MainUsScaffold(
         callSession = callSessionState,
         agoraState = agoraState,
         activeSender = activeSender,
+        localOutgoingCallId = localOutgoingCallId,
         onAcceptCall = viewModel::acceptIncomingCall,
         onDeclineOrEndCall = viewModel::declineOrEndCall,
         onToggleMute = viewModel::toggleCallMute,

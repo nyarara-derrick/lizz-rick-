@@ -25,6 +25,7 @@ data class EnvelopeEntity(
     val content: String,
     val unlockAtMillis: Long? = null,
     val isOpened: Boolean = false,
+    val openedAt: Long? = null,
     val isDefault: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
@@ -47,6 +48,7 @@ data class StoryMilestoneEntity(
     val remoteVoiceUrl: String? = null,
     val voiceDurationMs: Long = 0L,
     val isDefault: Boolean = false,
+    val milestoneDateMillis: Long = System.currentTimeMillis(),
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
     val isDeleted: Boolean = false,
@@ -94,6 +96,20 @@ data class ChatMessageEntity(
     val mediaType: String = "text",
     val voiceDurationMs: Long = 0L,
     val timestamp: Long = System.currentTimeMillis(),
+    val isDeleted: Boolean = false,
+    val pendingSync: Boolean = false
+)
+
+@Entity(tableName = "truth_or_dare_prompts")
+data class TruthOrDarePromptEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val remoteId: String = "",
+    val type: String = "truth",
+    val prompt: String,
+    val addedBy: String = "Us",
+    val isDefault: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = createdAt,
     val isDeleted: Boolean = false,
     val pendingSync: Boolean = false
 )

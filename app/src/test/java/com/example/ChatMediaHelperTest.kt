@@ -53,6 +53,10 @@ class ChatMediaHelperTest {
         val encoded = ChatMediaHelper.encodeAudioFileToBase64(sourceFile.absolutePath)
         assertTrue(encoded.isSuccess)
         val base64 = encoded.getOrThrow()
+        assertTrue(
+            "Expected Base64 under 700 KB, got ${base64.length}",
+            base64.length <= ChatMediaHelper.MAX_BASE64_CHARS
+        )
 
         // Simulate partner device receiving Base64 via Firestore without a local path
         val cachedPath = ChatMediaHelper.ensureAudioFilePath(
@@ -64,6 +68,7 @@ class ChatMediaHelperTest {
         assertNotNull(cachedPath)
         val cachedFile = File(cachedPath!!)
         assertTrue(cachedFile.exists())
+        assertTrue(cachedFile.absolutePath.startsWith(context.cacheDir.absolutePath))
         assertArrayEquals(fakeAacBytes, cachedFile.readBytes())
     }
 
@@ -79,11 +84,22 @@ class ChatMediaHelperTest {
     }
 
     @Test
-    fun decodeBase64ToBytes_decodesImageBytesCleanly() {
+    fun decodeBase64ToBytesAndBitmap_decodesImageCleanly() {
         val raw = byteArrayOf(10, 20, 30, 40, 50)
         val encoded = Base64.encodeToString(raw, Base64.NO_WRAP)
         val decoded = ChatMediaHelper.decodeBase64ToBytes(encoded)
         assertNotNull(decoded)
         assertArrayEquals(raw, decoded)
+
+        val src = Bitmap.createBitmap(120, 90, Bitmap.Config.ARGB_8888)
+        val jpegBytes = ChatMediaHelper.compressBitmapWithinBudget(src)
+        src.recycle()
+        val imgBase64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        assertTrue(imgBase64.length <= ChatMediaHelper.MAX_BASE64_CHARS)
+        val decodedBmp = ChatMediaHelper.decodeBase64ToBitmap(imgBase64)
+        assertNotNull(decodedBmp)
+        assertEquals(120, decodedBmp!!.width)
+        assertEquals(90, decodedBmp.height)
+        decodedBmp.recycle()
     }
 }

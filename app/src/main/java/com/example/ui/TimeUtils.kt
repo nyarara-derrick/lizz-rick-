@@ -69,4 +69,39 @@ object TimeUtils {
         val formatter = SimpleDateFormat("MMM d • h:mm a", Locale.getDefault())
         return formatter.format(Date(millis))
     }
+
+    fun startOfDayMillis(millis: Long): Long {
+        return Calendar.getInstance().apply {
+            timeInMillis = millis
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    fun parseDateMillis(dateLabel: String): Long? {
+        val clean = dateLabel.trim()
+        if (clean.isEmpty()) return null
+        val patterns = listOf(
+            "MMMM d, yyyy",
+            "MMM d, yyyy",
+            "yyyy-MM-dd",
+            "M/d/yyyy",
+            "MM/dd/yyyy",
+            "d MMMM yyyy",
+            "d MMM yyyy"
+        )
+        for (pattern in patterns) {
+            val parsed = runCatching {
+                SimpleDateFormat(pattern, Locale.US).apply {
+                    isLenient = false
+                }.parse(clean)
+            }.getOrNull()
+            if (parsed != null) {
+                return startOfDayMillis(parsed.time)
+            }
+        }
+        return null
+    }
 }

@@ -81,7 +81,7 @@ interface UsDao {
     @Update
     suspend fun updateEnvelope(envelope: EnvelopeEntity)
 
-    @Query("UPDATE envelopes SET isOpened = 1, updatedAt = :updatedAt, pendingSync = 1 WHERE id = :id")
+    @Query("UPDATE envelopes SET isOpened = 1, openedAt = COALESCE(openedAt, :updatedAt), updatedAt = :updatedAt, pendingSync = 1 WHERE id = :id")
     suspend fun markEnvelopeOpened(id: Int, updatedAt: Long = System.currentTimeMillis())
 
     @Query("SELECT * FROM envelopes WHERE id = :id LIMIT 1")
@@ -94,7 +94,7 @@ interface UsDao {
     suspend fun clearEnvelopes()
 
     // Story Milestones
-    @Query("SELECT * FROM story_milestones WHERE isDeleted = 0 ORDER BY createdAt ASC, id ASC")
+    @Query("SELECT * FROM story_milestones WHERE isDeleted = 0 ORDER BY milestoneDateMillis ASC, createdAt ASC, remoteId ASC, id ASC")
     fun observeMilestones(): Flow<List<StoryMilestoneEntity>>
 
     @Query("SELECT COUNT(*) FROM story_milestones WHERE isDeleted = 0")
@@ -236,6 +236,34 @@ interface UsDao {
     @Query("UPDATE chat_messages SET pendingSync = 0 WHERE id = :id")
     suspend fun clearChatMessagePending(id: Int)
 
+    // Truth or Dare Shared Prompts
+    @Query("SELECT * FROM truth_or_dare_prompts WHERE isDeleted = 0 ORDER BY isDefault ASC, createdAt DESC, remoteId ASC, id DESC")
+    fun observeTruthOrDarePrompts(): Flow<List<TruthOrDarePromptEntity>>
+
+    @Query("SELECT COUNT(*) FROM truth_or_dare_prompts WHERE isDeleted = 0")
+    suspend fun getTruthOrDareCount(): Int
+
+    @Query("SELECT * FROM truth_or_dare_prompts WHERE remoteId = :remoteId LIMIT 1")
+    suspend fun getTruthOrDareByRemoteId(remoteId: String): TruthOrDarePromptEntity?
+
+    @Query("SELECT * FROM truth_or_dare_prompts WHERE pendingSync = 1")
+    suspend fun getPendingTruthOrDarePrompts(): List<TruthOrDarePromptEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTruthOrDarePrompt(prompt: TruthOrDarePromptEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTruthOrDarePrompts(prompts: List<TruthOrDarePromptEntity>)
+
+    @Update
+    suspend fun updateTruthOrDarePrompt(prompt: TruthOrDarePromptEntity)
+
+    @Query("UPDATE truth_or_dare_prompts SET isDeleted = 1, updatedAt = :updatedAt, pendingSync = 1 WHERE id = :id")
+    suspend fun softDeleteTruthOrDareById(id: Int, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE truth_or_dare_prompts SET pendingSync = 0 WHERE id = :id")
+    suspend fun clearTruthOrDarePending(id: Int)
+
     // Pending count for UI sync status indicator
     @Query(
         """
@@ -245,7 +273,8 @@ interface UsDao {
             (SELECT COUNT(*) FROM story_milestones WHERE pendingSync = 1) +
             (SELECT COUNT(*) FROM countdowns WHERE pendingSync = 1) +
             (SELECT COUNT(*) FROM album_photos WHERE pendingSync = 1) +
-            (SELECT COUNT(*) FROM chat_messages WHERE pendingSync = 1)
+            (SELECT COUNT(*) FROM chat_messages WHERE pendingSync = 1) +
+            (SELECT COUNT(*) FROM truth_or_dare_prompts WHERE pendingSync = 1)
         )
         """
     )

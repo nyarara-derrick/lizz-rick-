@@ -30,6 +30,7 @@ data class AgoraEngineUiState(
     val isSpeakerOn: Boolean = true,
     val remoteUid: Int? = null,
     val elapsedSeconds: Long = 0L,
+    val lastErrorCode: Int? = null,
     val statusMessage: String? = null
 )
 
@@ -84,6 +85,7 @@ class AgoraCallManager(
         override fun onJoinChannelSuccess(channel: String?, uid: Int, elapsed: Int) {
             _state.value = _state.value.copy(
                 isInChannel = true,
+                lastErrorCode = null,
                 statusMessage = null
             )
             startCallTimer()
@@ -92,6 +94,7 @@ class AgoraCallManager(
         override fun onUserJoined(uid: Int, elapsed: Int) {
             _state.value = _state.value.copy(
                 remoteUid = uid,
+                lastErrorCode = null,
                 statusMessage = null
             )
         }
@@ -102,13 +105,29 @@ class AgoraCallManager(
             }
         }
 
-        override fun onError(err: Int) {
-            Log.w(TAG, "Agora RTC error code: $err")
-            val message = when (err) {
-                109, 110 -> "Call authentication failed (code $err). Verify AGORA_APP_ID and AGORA_APP_CERTIFICATE in Secrets."
-                else -> "Call media connection notice (code $err). Check your Agora App ID / network."
+        override fun onConnectionStateChanged(state: Int, reason: Int) {
+            if (state == Constants.CONNECTION_STATE_FAILED) {
+                val msg = "Agora connection failed (reason code $reason)."
+                Log.e(TAG, msg)
+                _state.value = _state.value.copy(
+                    lastErrorCode = reason,
+                    statusMessage = msg
+                )
             }
-            _state.value = _state.value.copy(statusMessage = message)
+        }
+
+        override fun onError(err: Int) {
+            Log.e(TAG, "Agora RTC onError code: $err")
+            val message = when (err) {
+                101 -> "Agora error 101: Invalid App ID. Verify AGORA_APP_ID."
+                109 -> "Agora error 109: Token expired. End and rejoin call to refresh token."
+                110 -> "Agora error 110: Invalid token. Verify AGORA_APP_ID and AGORA_APP_CERTIFICATE in Secrets."
+                else -> "Agora error $err: Call media failed. Check network & Agora credentials."
+            }
+            _state.value = _state.value.copy(
+                lastErrorCode = err,
+                statusMessage = message
+            )
         }
     }
 
@@ -127,17 +146,21 @@ class AgoraCallManager(
         }.onFailure { ex ->
             Log.e(TAG, "Failed to create Agora RtcEngine", ex)
             _state.value = _state.value.copy(
-                statusMessage = ex.localizedMessage ?: "Unable to initialize Agora call engine"
+                lastErrorCode = -1,
+                statusMessage = "Agora init failed: ${ex.localizedMessage ?: ex.javaClass.simpleName}"
             )
         }.getOrNull()
     }
 
     fun joinCall(channelName: String, isVideo: Boolean) {
+        val targetChannel = channelName.trim().ifBlank {
+            com.example.data.remote.CallSessionState.DEFAULT_CHANNEL_NAME
+        }
         val tokenResolution = AgoraRtcTokenGenerator.resolveJoinToken(
             appId = appId,
             appCertificate = appCertificate,
             tempToken = tempToken,
-            channelName = channelName,
+            channelName = targetChannel,
             uid = 0
         )
 
@@ -148,11 +171,12 @@ class AgoraCallManager(
             is AgoraJoinTokenResolution.Failed -> null
         }
 
+        val initialErrorCode: Int? = if (tokenResolution is AgoraJoinTokenResolution.Failed) -2 else null
         val initialNotice: String? = when {
             !isConfigured ->
                 "Signaling active • Add AGORA_APP_ID in Secrets / .env to stream live voice & video"
             tokenResolution is AgoraJoinTokenResolution.Failed ->
-                tokenResolution.reason
+                "Agora token error: ${tokenResolution.reason}"
             else -> null
         }
 
@@ -165,6 +189,7 @@ class AgoraCallManager(
             isSpeakerOn = isVideo,
             remoteUid = null,
             elapsedSeconds = 0L,
+            lastErrorCode = initialErrorCode,
             statusMessage = initialNotice
         )
 
@@ -192,16 +217,18 @@ class AgoraCallManager(
                 autoSubscribeAudio = true
                 autoSubscribeVideo = isVideo
             }
-            val res = engine.joinChannel(joinToken, channelName, 0, options)
+            val res = engine.joinChannel(joinToken, targetChannel, 0, options)
             if (res != 0) {
                 _state.value = _state.value.copy(
-                    statusMessage = "Unable to join Agora channel (code $res). Verify AGORA_APP_ID & AGORA_APP_CERTIFICATE."
+                    lastErrorCode = res,
+                    statusMessage = "Agora joinChannel failed (code $res). Verify AGORA_APP_ID & AGORA_APP_CERTIFICATE."
                 )
             }
         }.onFailure { ex ->
             Log.e(TAG, "joinCall failed", ex)
             _state.value = _state.value.copy(
-                statusMessage = ex.localizedMessage ?: "Could not start media stream"
+                lastErrorCode = -1,
+                statusMessage = "Agora call error: ${ex.localizedMessage ?: "Could not start media stream"}"
             )
         }
     }

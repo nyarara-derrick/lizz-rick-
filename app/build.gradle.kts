@@ -27,8 +27,25 @@ android {
     if (envFile.exists()) {
       envFile.inputStream().use { envProps.load(it) }
     }
-    val rawTempToken = (System.getenv("AGORA_TEMP_TOKEN")?.takeIf { it.isNotBlank() }
-      ?: envProps.getProperty("AGORA_TEMP_TOKEN")
+    val rawAppId = (System.getenv("AGORA_APP_ID")?.takeIf {
+      it.isNotBlank() && it.trim() != "YOUR_AGORA_APP_ID"
+    }
+      ?: envProps.getProperty("AGORA_APP_ID")?.takeIf {
+        it.isNotBlank() && it.trim() != "YOUR_AGORA_APP_ID"
+      }
+      ?: "6d4cde0146dc42e588717fa64968b88b")
+      .trim()
+      .removeSurrounding("\"")
+      .replace("\\", "\\\\")
+      .replace("\"", "\\\"")
+    buildConfigField("String", "AGORA_APP_ID", "\"$rawAppId\"")
+
+    val rawTempToken = (System.getenv("AGORA_TEMP_TOKEN")?.takeIf {
+      it.isNotBlank() && it.trim() != "YOUR_AGORA_TEMP_TOKEN"
+    }
+      ?: envProps.getProperty("AGORA_TEMP_TOKEN")?.takeIf {
+        it.isNotBlank() && it.trim() != "YOUR_AGORA_TEMP_TOKEN"
+      }
       ?: "")
       .trim()
       .removeSurrounding("\"")
@@ -36,8 +53,12 @@ android {
       .replace("\"", "\\\"")
     buildConfigField("String", "AGORA_TEMP_TOKEN", "\"$rawTempToken\"")
 
-    val rawAppCert = (System.getenv("AGORA_APP_CERTIFICATE")?.takeIf { it.isNotBlank() }
-      ?: envProps.getProperty("AGORA_APP_CERTIFICATE")
+    val rawAppCert = (System.getenv("AGORA_APP_CERTIFICATE")?.takeIf {
+      it.isNotBlank() && it.trim() != "YOUR_AGORA_APP_CERTIFICATE"
+    }
+      ?: envProps.getProperty("AGORA_APP_CERTIFICATE")?.takeIf {
+        it.isNotBlank() && it.trim() != "YOUR_AGORA_APP_CERTIFICATE"
+      }
       ?: "")
       .trim()
       .removeSurrounding("\"")
@@ -100,6 +121,7 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("AGORA_APP_ID")
   ignoreList.add("AGORA_TEMP_TOKEN")
   ignoreList.add("AGORA_APP_CERTIFICATE")
 }

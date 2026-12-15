@@ -15,9 +15,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         StoryMilestoneEntity::class,
         CountdownEntity::class,
         AlbumPhotoEntity::class,
-        ChatMessageEntity::class
+        ChatMessageEntity::class,
+        TruthOrDarePromptEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class UsDatabase : RoomDatabase() {
@@ -33,6 +34,30 @@ abstract class UsDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE envelopes ADD COLUMN openedAt INTEGER")
+                db.execSQL("ALTER TABLE story_milestones ADD COLUMN milestoneDateMillis INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE story_milestones SET milestoneDateMillis = createdAt WHERE milestoneDateMillis = 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `truth_or_dare_prompts` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `remoteId` TEXT NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `prompt` TEXT NOT NULL,
+                        `addedBy` TEXT NOT NULL,
+                        `isDefault` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `pendingSync` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): UsDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -40,7 +65,7 @@ abstract class UsDatabase : RoomDatabase() {
                     UsDatabase::class.java,
                     "us_keepsake.db"
                 )
-                    .addMigrations(MIGRATION_5_6)
+                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

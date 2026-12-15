@@ -44,9 +44,11 @@ class UsUiSmokeTest {
         repeat(10) { composeRule.mainClock.advanceTimeByFrame() }
         composeRule.mainClock.advanceTimeBy(600)
 
-        // 3. Verify Home Screen shows Private Chat Quick Card and 5th Chat Tab
+        // 3. Verify Home Screen shows Private Chat Quick Card, Truth or Dare Card, and Chat + Play tabs
         composeRule.onNodeWithTag("home_private_chat_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_truth_or_dare_card").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_chat").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab_truth_or_dare").assertIsDisplayed()
 
         // 4. Tap the Chat tab and verify ChatScreen features render cleanly
         composeRule.onNodeWithTag("tab_chat").performClick()
@@ -75,10 +77,28 @@ class UsUiSmokeTest {
         }
         composeRule.onNodeWithText("Love you Rick!").assertIsDisplayed()
 
-        // 6. Open Synced Chat Themes sheet
+        // 6. Open Synced Chat Themes sheet and apply Velvet Plum (which closes the sheet)
         composeRule.onNodeWithTag("chat_theme_button").performClick()
-        repeat(8) { composeRule.mainClock.advanceTimeByFrame() }
-        composeRule.mainClock.advanceTimeBy(300)
-        composeRule.onNodeWithTag("chat_theme_option_velvet_plum").assertExists()
+        composeRule.waitUntil(timeoutMillis = 5000L) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onAllNodesWithTag("chat_theme_option_velvet_plum").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("chat_theme_option_velvet_plum").performClick()
+        composeRule.waitUntil(timeoutMillis = 5000L) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onAllNodesWithTag("chat_theme_option_velvet_plum").fetchSemanticsNodes().isEmpty()
+        }
+
+        // 7. Navigate to Truth or Dare tab
+        composeRule.onNodeWithTag("tab_truth_or_dare").performClick()
+        composeRule.waitUntil(timeoutMillis = 5000L) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onAllNodesWithTag("tod_pick_truth_button").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("tod_pick_truth_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("tod_pick_dare_button").assertIsDisplayed()
     }
 }

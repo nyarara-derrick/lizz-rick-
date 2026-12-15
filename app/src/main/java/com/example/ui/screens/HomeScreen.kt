@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -174,6 +175,7 @@ fun HomeScreen(
     latestChatMessage: ChatMessageEntity? = null,
     totalChatCount: Int = 0,
     onOpenChat: () -> Unit = {},
+    onOpenTruthOrDare: () -> Unit = {},
     onStartCall: (Boolean) -> Unit = {},
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier
@@ -382,6 +384,8 @@ fun HomeScreen(
                     }
                 }
             )
+
+            TruthOrDareQuickCard(onOpenTruthOrDare = onOpenTruthOrDare)
 
             // Flexible Multi-Countdown Card
             MultiCountdownCard(
@@ -619,6 +623,66 @@ private fun PrivateChatQuickCard(
                     imageVector = Icons.Filled.Videocam,
                     contentDescription = "Video call",
                     tint = CrispWhiteText
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TruthOrDareQuickCard(
+    onOpenTruthOrDare: () -> Unit
+) {
+    Surface(
+        onClick = onOpenTruthOrDare,
+        shape = RoundedCornerShape(20.dp),
+        color = RoyalAmethystSurface.copy(alpha = 0.9f),
+        border = BorderStroke(1.dp, OrchidPrimary.copy(alpha = 0.48f)),
+        tonalElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_truth_or_dare_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = RoyalVioletContainer,
+                border = BorderStroke(1.dp, LavenderPinkHighlight.copy(alpha = 0.6f)),
+                modifier = Modifier.size(42.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Casino,
+                        contentDescription = "Truth or Dare",
+                        tint = LavenderPinkHighlight
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Truth or Dare • Couple Game",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = CrispWhiteText,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Pick live cards or add custom truths & dares →",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SoftLilacText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

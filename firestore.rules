@@ -47,6 +47,10 @@ service cloud.firestore {
         allow create, update: if request.resource.data.status in ['idle', 'ringing', 'active', 'ended']
           && request.resource.data.callType in ['audio', 'video'];
       }
+
+      match /truth_or_dare/{docId} {
+        allow read, write: if true;
+      }
     }
 
     // Deny access to all other paths

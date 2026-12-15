@@ -11,14 +11,17 @@ class AgoraRtcTokenGeneratorTest {
     private val sampleCert = "5CFd2fd1755d40ecb72977518be15d3b"
 
     @Test
-    fun buildRtcToken_generatesAccessToken2Format007() {
+    fun buildRtcToken_generatesAccessToken2Format007_with3600sExpire() {
+        assertEquals(3600, AgoraRtcTokenGenerator.DEFAULT_EXPIRE_SECONDS)
+        assertEquals("rick_lizz_2026_12_01_call", com.example.data.remote.CallSessionState.DEFAULT_CHANNEL_NAME)
+
         val token = AgoraRtcTokenGenerator.buildRtcToken(
             appId = sampleAppId,
             appCertificate = sampleCert,
-            channelName = "us_rick_lizz_call",
+            channelName = com.example.data.remote.CallSessionState.DEFAULT_CHANNEL_NAME,
             uid = 0,
-            tokenExpireSeconds = 86_400,
-            privilegeExpireSeconds = 86_400
+            tokenExpireSeconds = AgoraRtcTokenGenerator.DEFAULT_EXPIRE_SECONDS,
+            privilegeExpireSeconds = AgoraRtcTokenGenerator.DEFAULT_EXPIRE_SECONDS
         )
 
         assertTrue("Expected AccessToken2 v007 prefix, got: $token", token.startsWith("007"))
@@ -31,7 +34,7 @@ class AgoraRtcTokenGeneratorTest {
             appId = sampleAppId,
             appCertificate = sampleCert,
             tempToken = "legacy_temp_token",
-            channelName = "us_rick_lizz_call",
+            channelName = com.example.data.remote.CallSessionState.DEFAULT_CHANNEL_NAME,
             uid = 0
         )
 
@@ -46,7 +49,7 @@ class AgoraRtcTokenGeneratorTest {
             appId = sampleAppId,
             appCertificate = "",
             tempToken = "temp_token_value",
-            channelName = "us_rick_lizz_call"
+            channelName = com.example.data.remote.CallSessionState.DEFAULT_CHANNEL_NAME
         )
         assertEquals(AgoraJoinTokenResolution.TempTokenFallback("temp_token_value"), tempFallback)
 
@@ -54,7 +57,7 @@ class AgoraRtcTokenGeneratorTest {
             appId = sampleAppId,
             appCertificate = AgoraRtcTokenGenerator.PLACEHOLDER_APP_CERTIFICATE,
             tempToken = "",
-            channelName = "us_rick_lizz_call"
+            channelName = com.example.data.remote.CallSessionState.DEFAULT_CHANNEL_NAME
         )
         assertEquals(AgoraJoinTokenResolution.TestingMode, testingMode)
     }

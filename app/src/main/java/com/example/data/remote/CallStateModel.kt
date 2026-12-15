@@ -16,7 +16,7 @@ data class CallSessionState(
     val updatedAt: Long = 0L
 ) {
     companion object {
-        const val DEFAULT_CHANNEL_NAME = "us_rick_lizz_room"
+        const val DEFAULT_CHANNEL_NAME = "rick_lizz_2026_12_01_call"
         const val CALL_TYPE_AUDIO = "audio"
         const val CALL_TYPE_VIDEO = "video"
         const val STATUS_IDLE = "idle"
