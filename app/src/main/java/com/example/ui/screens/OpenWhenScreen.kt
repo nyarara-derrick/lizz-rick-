@@ -25,8 +25,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -37,14 +35,10 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,9 +60,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,10 +72,8 @@ import com.example.ui.TimeUtils
 import com.example.ui.components.AddEnvelopeSheet
 import com.example.ui.components.ButterflyDivider
 import com.example.ui.components.ButterflyMark
-import com.example.ui.components.royalTextFieldColors
 import com.example.ui.theme.CrispWhiteText
 import com.example.ui.theme.ElectricLavender
-import com.example.ui.theme.ErrorBlush
 import com.example.ui.theme.LavenderPinkHighlight
 import com.example.ui.theme.OrchidPrimary
 import com.example.ui.theme.RoyalAmethystSurface
@@ -95,8 +84,6 @@ import com.example.ui.theme.RoyalVioletContainer
 import com.example.ui.theme.SoftLilacText
 import com.example.ui.theme.WaxSealViolet
 import kotlinx.coroutines.launch
-
-private const val ENVELOPE_EDIT_PIN = "8581"
 
 @Composable
 fun OpenWhenScreen(
@@ -112,15 +99,6 @@ fun OpenWhenScreen(
     var lockedNoticeEnvelope by remember { mutableStateOf<EnvelopeEntity?>(null) }
     var showEnvelopeEditor by remember { mutableStateOf(false) }
     var editingEnvelope by remember { mutableStateOf<EnvelopeEntity?>(null) }
-    var pinTargetEnvelope by remember { mutableStateOf<EnvelopeEntity?>(null) }
-
-    val activeEnvelopes = remember(envelopes) {
-        envelopes.filter { !it.isOpened }
-    }
-    val openedEnvelopes = remember(envelopes) {
-        envelopes.filter { it.isOpened }
-            .sortedByDescending { it.openedAt ?: it.updatedAt }
-    }
 
     Box(
         modifier = modifier
@@ -159,130 +137,29 @@ fun OpenWhenScreen(
                 }
             }
 
-            if (activeEnvelopes.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = RoyalAmethystSurface.copy(alpha = 0.88f),
-                        border = BorderStroke(1.dp, RoyalOutline.copy(alpha = 0.8f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("active_envelopes_empty_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Ready for a new secret letter",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = CrispWhiteText,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "Opened letters move below so this space stays clean for new envelopes.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SoftLilacText,
-                                textAlign = TextAlign.Center
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    editingEnvelope = null
-                                    showEnvelopeEditor = true
-                                },
-                                border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.65f))
-                            ) {
-                                Text("Write New Envelope", color = LavenderPinkHighlight)
-                            }
+            items(
+                items = envelopes,
+                key = { it.id }
+            ) { envelope ->
+                val unlockAt = envelope.unlockAtMillis
+                val isDateLocked = unlockAt != null && nowMillis < unlockAt
+                EnvelopeGridCard(
+                    envelope = envelope,
+                    isDateLocked = isDateLocked,
+                    nowMillis = nowMillis,
+                    onClick = {
+                        if (isDateLocked) {
+                            lockedNoticeEnvelope = envelope
+                        } else {
+                            onEnvelopeOpened(envelope.id)
+                            activeEnvelope = envelope
                         }
+                    },
+                    onEditClick = {
+                        editingEnvelope = envelope
+                        showEnvelopeEditor = true
                     }
-                }
-            } else {
-                items(
-                    items = activeEnvelopes,
-                    key = { it.id }
-                ) { envelope ->
-                    val unlockAt = envelope.unlockAtMillis
-                    val isDateLocked = unlockAt != null && nowMillis < unlockAt
-                    EnvelopeGridCard(
-                        envelope = envelope,
-                        isDateLocked = isDateLocked,
-                        nowMillis = nowMillis,
-                        onClick = {
-                            if (isDateLocked) {
-                                lockedNoticeEnvelope = envelope
-                            } else {
-                                onEnvelopeOpened(envelope.id)
-                                activeEnvelope = envelope
-                            }
-                        },
-                        onEditClick = {
-                            pinTargetEnvelope = envelope
-                        }
-                    )
-                }
-            }
-
-            if (openedEnvelopes.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp, bottom = 2.dp)
-                            .testTag("opened_envelopes_section")
-                    ) {
-                        ButterflyDivider()
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Opened Envelopes",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = CrispWhiteText
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = RoyalAmethystSurfaceHigh,
-                                border = BorderStroke(1.dp, RoyalOutline)
-                            ) {
-                                Text(
-                                    text = "${openedEnvelopes.size}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = LavenderPinkHighlight,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                items(
-                    items = openedEnvelopes,
-                    key = { it.id }
-                ) { envelope ->
-                    val unlockAt = envelope.unlockAtMillis
-                    val isDateLocked = unlockAt != null && nowMillis < unlockAt
-                    EnvelopeGridCard(
-                        envelope = envelope,
-                        isDateLocked = isDateLocked,
-                        nowMillis = nowMillis,
-                        onClick = {
-                            if (isDateLocked) {
-                                lockedNoticeEnvelope = envelope
-                            } else {
-                                onEnvelopeOpened(envelope.id)
-                                activeEnvelope = envelope
-                            }
-                        },
-                        onEditClick = {
-                            pinTargetEnvelope = envelope
-                        }
-                    )
-                }
+                )
             }
         }
 
@@ -396,127 +273,6 @@ fun OpenWhenScreen(
                 }
             }
         )
-    }
-
-    if (pinTargetEnvelope != null) {
-        EnvelopeEditPinDialog(
-            onUnlockSuccess = {
-                editingEnvelope = pinTargetEnvelope
-                pinTargetEnvelope = null
-                showEnvelopeEditor = true
-            },
-            onDismiss = {
-                pinTargetEnvelope = null
-            }
-        )
-    }
-}
-
-@Composable
-private fun EnvelopeEditPinDialog(
-    onUnlockSuccess: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    var pinInput by remember { mutableStateOf("") }
-    var isError by remember { mutableStateOf(false) }
-
-    val tryUnlock = {
-        if (pinInput == ENVELOPE_EDIT_PIN) {
-            onUnlockSuccess()
-        } else {
-            isError = true
-            pinInput = ""
-        }
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = RoyalAmethystSurface,
-            border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f)),
-            tonalElevation = 8.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .widthIn(max = 420.dp)
-                .testTag("envelope_edit_pin_dialog")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Lock,
-                    contentDescription = "Edit PIN lock",
-                    tint = LavenderPinkHighlight
-                )
-                Text(
-                    text = "Enter PIN",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = CrispWhiteText,
-                    textAlign = TextAlign.Center
-                )
-                OutlinedTextField(
-                    value = pinInput,
-                    onValueChange = { next ->
-                        val digitsOnly = next.filter { it.isDigit() }.take(8)
-                        pinInput = digitsOnly
-                        if (isError) isError = false
-                    },
-                    label = { Text("PIN") },
-                    singleLine = true,
-                    isError = isError,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.NumberPassword,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = { tryUnlock() }
-                    ),
-                    colors = royalTextFieldColors(),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("envelope_edit_pin_input")
-                )
-                if (isError) {
-                    Text(
-                        text = "Incorrect PIN",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ErrorBlush,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("envelope_edit_pin_error")
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text("Cancel", color = SoftLilacText)
-                    }
-                    Button(
-                        onClick = tryUnlock,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = OrchidPrimary,
-                            contentColor = CrispWhiteText
-                        ),
-                        modifier = Modifier.testTag("envelope_edit_pin_confirm")
-                    ) {
-                        Text("Unlock")
-                    }
-                }
-            }
-        }
     }
 }
 

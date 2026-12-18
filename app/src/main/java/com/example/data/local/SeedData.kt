@@ -383,12 +383,6 @@ Get some beauty sleep tonight, my gorgeous Lizz. Tomorrow starts with the bigges
         )
     )
 
-    fun seedMilestoneDateMillis(remoteId: String): Long? = when (remoteId) {
-        "seed_milestone_1" -> relationshipStartMillis() - 86_400_000L
-        "seed_milestone_2" -> relationshipStartMillis()
-        else -> null
-    }
-
     val initialMilestones: List<StoryMilestoneEntity> = listOf(
         StoryMilestoneEntity(
             remoteId = "seed_milestone_1",
@@ -398,10 +392,7 @@ Get some beauty sleep tonight, my gorgeous Lizz. Tomorrow starts with the bigges
             category = "First Spark",
             addedBy = "Rick",
             imageUri = null,
-            isDefault = true,
-            milestoneDateMillis = relationshipStartMillis() - 86_400_000L,
-            createdAt = relationshipStartMillis() - 86_400_000L,
-            updatedAt = relationshipStartMillis() - 86_400_000L
+            isDefault = true
         ),
         StoryMilestoneEntity(
             remoteId = "seed_milestone_2",
@@ -411,193 +402,7 @@ Get some beauty sleep tonight, my gorgeous Lizz. Tomorrow starts with the bigges
             category = "Major Milestone",
             addedBy = "Rick",
             imageUri = null,
-            isDefault = true,
-            milestoneDateMillis = relationshipStartMillis(),
-            createdAt = relationshipStartMillis(),
-            updatedAt = relationshipStartMillis()
-        )
-    )
-
-    val initialTruthOrDarePrompts: List<TruthOrDarePromptEntity> = listOf(
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_truth_01",
-            type = "truth",
-            prompt = "When was the exact moment you realized you were catching real feelings for me?",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 1_000L,
-            updatedAt = relationshipStartMillis() + 1_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_truth_02",
-            type = "truth",
-            prompt = "What is your absolute favorite thing about our late-night calls or texts?",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 2_000L,
-            updatedAt = relationshipStartMillis() + 2_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_truth_03",
-            type = "truth",
-            prompt = "What first impression of me at the computer hub made you secretly smile?",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 3_000L,
-            updatedAt = relationshipStartMillis() + 3_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_truth_04",
-            type = "truth",
-            prompt = "What is one dream date you really want us to go on next time we're together?",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 4_000L,
-            updatedAt = relationshipStartMillis() + 4_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_truth_05",
-            type = "truth",
-            prompt = "Which compliment from me has stayed in your head the longest?",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 5_000L,
-            updatedAt = relationshipStartMillis() + 5_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_truth_06",
-            type = "truth",
-            prompt = "What tiny habit of mine do you find unexpectedly adorable?",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 6_000L,
-            updatedAt = relationshipStartMillis() + 6_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_truth_07",
-            type = "truth",
-            prompt = "If we could teleport anywhere together for just two hours tonight, where are we going?",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 7_000L,
-            updatedAt = relationshipStartMillis() + 7_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_truth_08",
-            type = "truth",
-            prompt = "What song instantly reminds you of us right now?",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 8_000L,
-            updatedAt = relationshipStartMillis() + 8_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_truth_09",
-            type = "truth",
-            prompt = "What is one thing you were shy to tell me back on December 1st?",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 9_000L,
-            updatedAt = relationshipStartMillis() + 9_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_truth_10",
-            type = "truth",
-            prompt = "What part of our future together makes you the most excited?",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 10_000L,
-            updatedAt = relationshipStartMillis() + 10_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_dare_01",
-            type = "dare",
-            prompt = "Send a 10-second voice note in Private Chat saying three things you adore about your partner.",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 11_000L,
-            updatedAt = relationshipStartMillis() + 11_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_dare_02",
-            type = "dare",
-            prompt = "Snap and send a cute selfie right now with your biggest smile in Private Chat.",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 12_000L,
-            updatedAt = relationshipStartMillis() + 12_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_dare_03",
-            type = "dare",
-            prompt = "Write a quick 4-line poem about Rick & Lizz and send it in chat!",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 13_000L,
-            updatedAt = relationshipStartMillis() + 13_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_dare_04",
-            type = "dare",
-            prompt = "Record yourself singing two lines of our favorite love song right now.",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 14_000L,
-            updatedAt = relationshipStartMillis() + 14_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_dare_05",
-            type = "dare",
-            prompt = "Call your partner for 30 seconds just to tell them how crazy you are about them.",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 15_000L,
-            updatedAt = relationshipStartMillis() + 15_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_dare_06",
-            type = "dare",
-            prompt = "Write a brand new Love Jar note for your partner to discover later tonight.",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 16_000L,
-            updatedAt = relationshipStartMillis() + 16_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_dare_07",
-            type = "dare",
-            prompt = "Give your partner a royal nickname they have to keep for the rest of today!",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 17_000L,
-            updatedAt = relationshipStartMillis() + 17_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_dare_08",
-            type = "dare",
-            prompt = "Describe our next reunion hug using only emojis and one dramatic sentence in chat.",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 18_000L,
-            updatedAt = relationshipStartMillis() + 18_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_dare_09",
-            type = "dare",
-            prompt = "Create a secret promise inside a new Open When envelope for next week.",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 19_000L,
-            updatedAt = relationshipStartMillis() + 19_000L
-        ),
-        TruthOrDarePromptEntity(
-            remoteId = "seed_tod_dare_10",
-            type = "dare",
-            prompt = "Start a quick video call and blow a royal purple kiss straight to the camera!",
-            addedBy = "Us",
-            isDefault = true,
-            createdAt = relationshipStartMillis() + 20_000L,
-            updatedAt = relationshipStartMillis() + 20_000L
+            isDefault = true
         )
     )
 }

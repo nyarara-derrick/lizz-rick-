@@ -20,13 +20,10 @@ class ReunionPreferences(private val context: Context) {
         private val KEY_BACKGROUND_MUSIC_PATH = stringPreferencesKey("background_music_path")
         private val KEY_SELECTED_APP_ICON = stringPreferencesKey("selected_app_icon")
         private val KEY_LAST_JAR_RESET_AT = longPreferencesKey("last_jar_reset_at")
-        private val KEY_CHAT_THEME_ID = stringPreferencesKey("chat_theme_id")
-        private val KEY_ACTIVE_SENDER = stringPreferencesKey("active_sender")
         const val ICON_BUTTERFLY = "butterfly"
         const val ICON_HEART = "heart"
         const val ICON_COUPLE = "couple"
         const val ICON_CUSTOM = "custom"
-        const val DEFAULT_CHAT_THEME = "royal_purple_butterfly"
     }
 
     val reunionTargetMillis: Flow<Long> = context.dataStore.data.map { prefs ->
@@ -39,14 +36,6 @@ class ReunionPreferences(private val context: Context) {
 
     val selectedAppIconKey: Flow<String> = context.dataStore.data.map { prefs ->
         prefs[KEY_SELECTED_APP_ICON] ?: ICON_BUTTERFLY
-    }
-
-    val chatThemeId: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_CHAT_THEME_ID] ?: DEFAULT_CHAT_THEME
-    }
-
-    val activeSender: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_ACTIVE_SENDER] ?: "Rick"
     }
 
     suspend fun getBackgroundMusicPathSync(): String? = backgroundMusicPath.first()
@@ -80,18 +69,6 @@ class ReunionPreferences(private val context: Context) {
     suspend fun updateLastJarResetAt(resetAtMillis: Long) {
         context.dataStore.edit { prefs ->
             prefs[KEY_LAST_JAR_RESET_AT] = resetAtMillis
-        }
-    }
-
-    suspend fun updateChatThemeId(themeId: String) {
-        context.dataStore.edit { prefs ->
-            prefs[KEY_CHAT_THEME_ID] = themeId
-        }
-    }
-
-    suspend fun updateActiveSender(sender: String) {
-        context.dataStore.edit { prefs ->
-            prefs[KEY_ACTIVE_SENDER] = sender
         }
     }
 }

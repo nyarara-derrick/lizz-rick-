@@ -19,3 +19,4 @@ debug.keystore
 app/google-services.json
 *.jks
 *.keystore
+google-services.json

@@ -1,9 +1,5 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -52,8 +48,6 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -62,10 +56,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FlightLand
-import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -114,11 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.core.content.ContextCompat
 import com.example.R
-import com.example.data.local.ChatMessageEntity
 import com.example.data.local.CountdownEntity
 import com.example.data.local.LoveNoteEntity
 import com.example.data.local.SeedData
@@ -172,15 +160,9 @@ fun HomeScreen(
     onDeleteCountdown: (CountdownEntity) -> Unit,
     onOpenSettings: () -> Unit,
     onLongPressTitle: () -> Unit,
-    latestChatMessage: ChatMessageEntity? = null,
-    totalChatCount: Int = 0,
-    onOpenChat: () -> Unit = {},
-    onOpenTruthOrDare: () -> Unit = {},
-    onStartCall: (Boolean) -> Unit = {},
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val activeCountdown = remember(countdowns) {
         countdowns.firstOrNull { it.isSelected } ?: countdowns.firstOrNull()
@@ -260,34 +242,18 @@ fun HomeScreen(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                    verticalAlignment = Alignment.CenterVertically
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .minimumInteractiveComponentSize()
+                        .testTag("home_settings_button")
                 ) {
-                    IconButton(
-                        onClick = onOpenChat,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("home_top_chat_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Forum,
-                            contentDescription = "Open Private Chat",
-                            tint = LavenderPinkHighlight
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("home_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Settings,
-                            contentDescription = "Settings, App Icon & Vault Backup",
-                            tint = LavenderPinkHighlight
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Settings, App Icon & Vault Backup",
+                        tint = LavenderPinkHighlight
+                    )
                 }
             }
 
@@ -340,52 +306,6 @@ fun HomeScreen(
                     }
                 }
             }
-
-            val quickAudioLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.RequestPermission()
-            ) { granted ->
-                if (granted) onStartCall(false) else onOpenChat()
-            }
-            val quickVideoLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.RequestMultiplePermissions()
-            ) { results ->
-                val micOk = results[Manifest.permission.RECORD_AUDIO] == true
-                val camOk = results[Manifest.permission.CAMERA] == true
-                if (micOk && camOk) onStartCall(true) else onOpenChat()
-            }
-
-            // Private Chat & Calling Quick-Launch Card (immediately visible above the fold)
-            PrivateChatQuickCard(
-                latestMessage = latestChatMessage,
-                totalChatCount = totalChatCount,
-                onOpenChat = onOpenChat,
-                onStartAudioCall = {
-                    val hasMic = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (hasMic) onStartCall(false) else quickAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                },
-                onStartVideoCall = {
-                    val hasMic = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO
-                    ) == PackageManager.PERMISSION_GRANTED
-                    val hasCam = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.CAMERA
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (hasMic && hasCam) {
-                        onStartCall(true)
-                    } else {
-                        quickVideoLauncher.launch(
-                            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
-                        )
-                    }
-                }
-            )
-
-            TruthOrDareQuickCard(onOpenTruthOrDare = onOpenTruthOrDare)
 
             // Flexible Multi-Countdown Card
             MultiCountdownCard(
@@ -521,171 +441,6 @@ fun HomeScreen(
             },
             onDismiss = { showCountdownEditor = false }
         )
-    }
-}
-
-@Composable
-private fun PrivateChatQuickCard(
-    latestMessage: ChatMessageEntity?,
-    totalChatCount: Int,
-    onOpenChat: () -> Unit,
-    onStartAudioCall: () -> Unit,
-    onStartVideoCall: () -> Unit
-) {
-    Surface(
-        onClick = onOpenChat,
-        shape = RoundedCornerShape(22.dp),
-        color = RoyalAmethystSurface.copy(alpha = 0.94f),
-        border = BorderStroke(1.dp, OrchidPrimary.copy(alpha = 0.55f)),
-        tonalElevation = 6.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("home_private_chat_card")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = RoyalVioletContainer,
-                border = BorderStroke(1.dp, LavenderPinkHighlight.copy(alpha = 0.65f)),
-                modifier = Modifier.size(46.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.Forum,
-                        contentDescription = "Private Chat",
-                        tint = LavenderPinkHighlight
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Text(
-                    text = "Private DMs • Text & Call",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = CrispWhiteText,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val previewLine = when {
-                    latestMessage == null -> "Texts, photos, voice notes & custom themes ($totalChatCount)"
-                    latestMessage.mediaType == "image" -> "${latestMessage.sender} sent a photo"
-                    latestMessage.mediaType == "audio" -> "${latestMessage.sender} sent a voice note"
-                    else -> "${latestMessage.sender}: ${latestMessage.text}"
-                }
-                Text(
-                    text = previewLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SoftLilacText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Tap to open chat & themes →",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = LavenderPinkHighlight
-                )
-            }
-
-            IconButton(
-                onClick = onStartAudioCall,
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(RoyalVioletContainer.copy(alpha = 0.85f))
-                    .testTag("home_quick_audio_call_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Call,
-                    contentDescription = "Voice call",
-                    tint = CrispWhiteText
-                )
-            }
-
-            IconButton(
-                onClick = onStartVideoCall,
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(OrchidPrimary.copy(alpha = 0.9f))
-                    .testTag("home_quick_video_call_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Videocam,
-                    contentDescription = "Video call",
-                    tint = CrispWhiteText
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TruthOrDareQuickCard(
-    onOpenTruthOrDare: () -> Unit
-) {
-    Surface(
-        onClick = onOpenTruthOrDare,
-        shape = RoundedCornerShape(20.dp),
-        color = RoyalAmethystSurface.copy(alpha = 0.9f),
-        border = BorderStroke(1.dp, OrchidPrimary.copy(alpha = 0.48f)),
-        tonalElevation = 4.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("home_truth_or_dare_card")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = RoyalVioletContainer,
-                border = BorderStroke(1.dp, LavenderPinkHighlight.copy(alpha = 0.6f)),
-                modifier = Modifier.size(42.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.Casino,
-                        contentDescription = "Truth or Dare",
-                        tint = LavenderPinkHighlight
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = "Truth or Dare • Couple Game",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = CrispWhiteText,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Pick live cards or add custom truths & dares →",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SoftLilacText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
     }
 }
 

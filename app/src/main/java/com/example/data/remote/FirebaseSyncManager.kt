@@ -1,38 +1,34 @@
 package com.example.data.remote
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
+import android.util.Base64
 import android.util.Log
 import com.example.data.local.AlbumPhotoEntity
-import com.example.data.local.ChatMessageEntity
 import com.example.data.local.CountdownEntity
 import com.example.data.local.EnvelopeEntity
 import com.example.data.local.LoveNoteEntity
 import com.example.data.local.ReunionPreferences
-import com.example.data.local.SeedData
 import com.example.data.local.StoryMilestoneEntity
-import com.example.data.local.TruthOrDarePromptEntity
 import com.example.data.local.UsDao
-import com.example.media.ChatMediaHelper
-import com.example.ui.TimeUtils
 import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
-import com.google.firebase.FirebaseApp
-import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.PersistentCacheSettings
-import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.firestore
 import com.google.firebase.firestore.firestoreSettings
-import java.util.Date
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.storage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +42,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URL
 import kotlin.coroutines.resume
@@ -90,18 +87,12 @@ class FirebaseSyncManager(
         private const val SUB_MILESTONES = "milestones"
         private const val SUB_COUNTDOWNS = "countdowns"
         private const val SUB_ALBUM_PHOTOS = "album_photos"
-        private const val SUB_MESSAGES = "messages"
-        private const val SUB_CALLS = "calls"
-        private const val DOC_ACTIVE_CALL = "active_call"
-        private const val SUB_TRUTH_OR_DARE = "truth_or_dare"
-        private const val DOC_TOD_ACTIVE_STATE = "active_state"
+        private const val MAX_INLINE_PHOTO_BYTES = 180_000
+        private const val MAX_INLINE_AUDIO_BYTES = 240_000L
     }
 
     private val firestore: FirebaseFirestore? by lazy {
         runCatching {
-            if (FirebaseApp.getApps(context).isEmpty()) {
-                FirebaseApp.initializeApp(context)
-            }
             Firebase.firestore.apply {
                 firestoreSettings = firestoreSettings {
                     setLocalCacheSettings(
@@ -112,40 +103,24 @@ class FirebaseSyncManager(
                 }
             }
         }.onFailure { ex ->
-            Log.e(TAG, "Firestore init failed", ex)
-            val msg = "Firestore init failed: ${ex.localizedMessage ?: ex.javaClass.simpleName}"
-            _listenerNotice.value = msg
-            _syncErrorBanner.value = msg
+            Log.w(TAG, "Firestore init failed, staying offline-first", ex)
         }.getOrNull()
+    }
+
+    private val storage: FirebaseStorage? by lazy {
+        runCatching { Firebase.storage }.getOrNull()
     }
 
     private val pushMutex = Mutex()
     private val registrations = mutableListOf<ListenerRegistration>()
     private var started = false
-    @Volatile
-    private var latestRemoteActiveCountdownId: String? = null
 
     private val _isNetworkOnline = MutableStateFlow(checkCurrentlyOnline())
     private val _isUploadingOrPushing = MutableStateFlow(false)
     private val _storageFallbackActive = MutableStateFlow(false)
     private val _listenerNotice = MutableStateFlow<String?>(null)
-    private val _syncErrorBanner = MutableStateFlow<String?>(null)
-    val syncErrorBanner: StateFlow<String?> = _syncErrorBanner.asStateFlow()
-
     private val _syncStatus = MutableStateFlow(SyncStatusUi())
     val syncStatus: StateFlow<SyncStatusUi> = _syncStatus.asStateFlow()
-
-    private val _callSessionState = MutableStateFlow(CallSessionState())
-    val callSessionState: StateFlow<CallSessionState> = _callSessionState.asStateFlow()
-
-    private val _truthOrDareActiveState = MutableStateFlow(TruthOrDareActiveState())
-    val truthOrDareActiveState: StateFlow<TruthOrDareActiveState> = _truthOrDareActiveState.asStateFlow()
-
-    @Volatile
-    private var hasAttemptedCloudTodSeed = false
-
-    private val _chatMediaError = MutableStateFlow<String?>(null)
-    val chatMediaError: StateFlow<String?> = _chatMediaError.asStateFlow()
 
     private val connectivityManager: ConnectivityManager? =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -351,66 +326,6 @@ class FirebaseSyncManager(
                 }
             }
         }
-
-        // 7. Private Couple DMs ordered by timestamp
-        val messagesCol = coupleDoc.collection(SUB_MESSAGES)
-            .orderBy("timestamp", Query.Direction.ASCENDING)
-        registrations += messagesCol.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                handleSyncListenerError(error, OperationType.LIST, "${coupleDoc.path}/$SUB_MESSAGES")
-                return@addSnapshotListener
-            }
-            if (snapshot != null) {
-                _listenerNotice.value = null
-                val docs = snapshot.documents
-                scope.launch(Dispatchers.IO) {
-                    mergeChatMessages(docs)
-                }
-            }
-        }
-
-        // 8. Active Audio/Video Call Signaling Doc
-        val callDoc = coupleDoc.collection(SUB_CALLS).document(DOC_ACTIVE_CALL)
-        registrations += callDoc.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                handleSyncListenerError(error, OperationType.GET, callDoc.path)
-                return@addSnapshotListener
-            }
-            if (snapshot != null && snapshot.exists()) {
-                val parsed = CallSessionState(
-                    callId = snapshot.safeString("callId") ?: "",
-                    channelName = snapshot.safeString("channelName")
-                        ?.takeIf { it.isNotBlank() }
-                        ?: CallSessionState.DEFAULT_CHANNEL_NAME,
-                    caller = snapshot.safeString("caller") ?: "Rick",
-                    callee = snapshot.safeString("callee") ?: "Lizz",
-                    callType = snapshot.safeString("callType") ?: CallSessionState.CALL_TYPE_AUDIO,
-                    status = snapshot.safeString("status") ?: CallSessionState.STATUS_IDLE,
-                    startedAt = snapshot.safeLong("startedAt") ?: 0L,
-                    updatedAt = snapshot.safeLong("updatedAt") ?: 0L
-                )
-                _callSessionState.value = parsed
-            } else {
-                _callSessionState.value = CallSessionState()
-            }
-        }
-
-        // 9. Truth or Dare Prompts & Shared Active Card State
-        val todCol = coupleDoc.collection(SUB_TRUTH_OR_DARE)
-        registrations += todCol.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                handleSyncListenerError(error, OperationType.LIST, todCol.path)
-                return@addSnapshotListener
-            }
-            if (snapshot != null) {
-                _listenerNotice.value = null
-                val docs = snapshot.documents
-                val isFromCache = snapshot.metadata.isFromCache
-                scope.launch(Dispatchers.IO) {
-                    mergeTruthOrDareSnapshot(docs, isFromCache)
-                }
-            }
-        }
     }
 
     private fun handleSyncListenerError(
@@ -419,428 +334,303 @@ class FirebaseSyncManager(
         path: String
     ) {
         handleFirestoreError(error, op, path)
+        if (error is FirebaseFirestoreException &&
+            error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+        ) {
+            _listenerNotice.value = "Firestore permissions needed for couples/$COUPLE_ID — working offline"
+        } else if (!_isNetworkOnline.value) {
+            _listenerNotice.value = null
+        }
     }
 
     private suspend fun mergeCoupleMetadata(doc: DocumentSnapshot) {
-        val activeCountdownId = doc.safeString("activeCountdownRemoteId")
+        val activeCountdownId = doc.getString("activeCountdownRemoteId")
         if (!activeCountdownId.isNullOrBlank()) {
-            latestRemoteActiveCountdownId = activeCountdownId
             val localMatch = dao.getCountdownByRemoteId(activeCountdownId)
             if (localMatch != null && !localMatch.isSelected && !localMatch.pendingSync) {
                 dao.selectCountdownByRemoteId(activeCountdownId)
             }
         }
 
-        val remoteResetAt = doc.safeLong("jarResetAt") ?: 0L
+        val remoteResetAt = doc.getLong("jarResetAt") ?: 0L
         val lastResetAt = preferences.getLastJarResetAtSync()
         if (remoteResetAt > lastResetAt) {
             dao.resetAllLoveNotesOpened(remoteResetAt)
             preferences.updateLastJarResetAt(remoteResetAt)
-        }
-
-        val remoteThemeId = doc.safeString("chatThemeId")
-        if (!remoteThemeId.isNullOrBlank()) {
-            preferences.updateChatThemeId(remoteThemeId)
         }
     }
 
     private suspend fun mergeLoveNotes(docs: List<DocumentSnapshot>) {
         val lastResetAt = preferences.getLastJarResetAtSync()
         docs.forEach { doc ->
-            runCatching {
-                val remoteId = doc.id
-                val text = doc.safeString("text") ?: return@runCatching
-                val noteNumber = (doc.safeLong("noteNumber") ?: 1L).toInt()
-                val remoteOpened = doc.safeBoolean("hasBeenOpened") ?: false
-                val remoteFav = doc.safeBoolean("isFavorite") ?: false
-                val remoteDefault = doc.safeBoolean("isDefault") ?: false
-                val createdAt = doc.safeLong("createdAt") ?: System.currentTimeMillis()
-                val updatedAt = doc.safeLong("updatedAt") ?: createdAt
+            val remoteId = doc.id
+            val text = doc.getString("text") ?: return@forEach
+            val noteNumber = (doc.getLong("noteNumber") ?: 1L).toInt()
+            val remoteOpened = doc.getBoolean("hasBeenOpened") ?: false
+            val remoteFav = doc.getBoolean("isFavorite") ?: false
+            val remoteDefault = doc.getBoolean("isDefault") ?: false
+            val createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+            val updatedAt = doc.getLong("updatedAt") ?: createdAt
 
-                val existing = dao.getLoveNoteByRemoteId(remoteId)
-                if (existing == null) {
+            val existing = dao.getLoveNoteByRemoteId(remoteId)
+            if (existing == null) {
+                dao.insertLoveNote(
+                    LoveNoteEntity(
+                        remoteId = remoteId,
+                        noteNumber = noteNumber,
+                        text = text,
+                        hasBeenOpened = if (updatedAt < lastResetAt) false else remoteOpened,
+                        isFavorite = remoteFav,
+                        isDefault = remoteDefault,
+                        createdAt = createdAt,
+                        updatedAt = updatedAt,
+                        pendingSync = false
+                    )
+                )
+            } else if (!existing.pendingSync || updatedAt >= existing.updatedAt) {
+                val effectiveOpened = if (updatedAt < lastResetAt) existing.hasBeenOpened else remoteOpened
+                if (
+                    existing.text != text ||
+                    existing.hasBeenOpened != effectiveOpened ||
+                    existing.isFavorite != remoteFav ||
+                    existing.noteNumber != noteNumber
+                ) {
                     dao.insertLoveNote(
-                        LoveNoteEntity(
-                            remoteId = remoteId,
+                        existing.copy(
                             noteNumber = noteNumber,
                             text = text,
-                            hasBeenOpened = if (updatedAt < lastResetAt) false else remoteOpened,
+                            hasBeenOpened = effectiveOpened,
                             isFavorite = remoteFav,
-                            isDefault = remoteDefault,
-                            createdAt = createdAt,
                             updatedAt = updatedAt,
                             pendingSync = false
                         )
                     )
-                } else if (!existing.pendingSync || updatedAt >= existing.updatedAt) {
-                    val effectiveOpened = if (updatedAt < lastResetAt) existing.hasBeenOpened else remoteOpened
-                    if (
-                        existing.text != text ||
-                        existing.hasBeenOpened != effectiveOpened ||
-                        existing.isFavorite != remoteFav ||
-                        existing.noteNumber != noteNumber
-                    ) {
-                        dao.insertLoveNote(
-                            existing.copy(
-                                noteNumber = noteNumber,
-                                text = text,
-                                hasBeenOpened = effectiveOpened,
-                                isFavorite = remoteFav,
-                                updatedAt = updatedAt,
-                                pendingSync = false
-                            )
-                        )
-                    }
                 }
-            }.onFailure { ex ->
-                Log.w(TAG, "Skipping malformed love_note doc ${doc.id}", ex)
             }
         }
     }
 
     private suspend fun mergeEnvelopes(docs: List<DocumentSnapshot>) {
         docs.forEach { doc ->
-            runCatching {
-                val remoteId = doc.id
-                val content = doc.safeString("content", "body", "message", "text") ?: ""
-                val title = doc.safeString("title", "name", "subject")
-                    ?: if (content.isNotBlank()) "Love Letter" else return@runCatching
-                val unlockAtMillis = doc.safeLong("unlockAtMillis")
-                val isOpened = doc.safeBoolean("isOpened") ?: false
-                val isDefault = doc.safeBoolean("isDefault") ?: false
-                val isDeleted = doc.safeBoolean("isDeleted") ?: false
-                val createdAt = doc.safeLong("createdAt") ?: System.currentTimeMillis()
-                val updatedAt = doc.safeLong("updatedAt") ?: createdAt
-                val existing = dao.getEnvelopeByRemoteId(remoteId)
-                val openedAt = doc.safeLong("openedAt")
-                    ?: existing?.openedAt
-                    ?: if (isOpened) updatedAt else null
+            val remoteId = doc.id
+            val title = doc.getString("title") ?: return@forEach
+            val content = doc.getString("content") ?: ""
+            val unlockAtMillis = doc.getLong("unlockAtMillis")
+            val isOpened = doc.getBoolean("isOpened") ?: false
+            val isDefault = doc.getBoolean("isDefault") ?: false
+            val isDeleted = doc.getBoolean("isDeleted") ?: false
+            val createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+            val updatedAt = doc.getLong("updatedAt") ?: createdAt
 
-                if (existing == null) {
-                    if (!isDeleted) {
-                        dao.insertEnvelope(
-                            EnvelopeEntity(
-                                remoteId = remoteId,
-                                title = title,
-                                content = content,
-                                unlockAtMillis = unlockAtMillis,
-                                isOpened = isOpened,
-                                openedAt = openedAt,
-                                isDefault = isDefault,
-                                createdAt = createdAt,
-                                updatedAt = updatedAt,
-                                isDeleted = false,
-                                pendingSync = false
-                            )
-                        )
-                    }
-                } else if (!existing.pendingSync || updatedAt >= existing.updatedAt) {
+            val existing = dao.getEnvelopeByRemoteId(remoteId)
+            if (existing == null) {
+                if (!isDeleted) {
                     dao.insertEnvelope(
-                        existing.copy(
+                        EnvelopeEntity(
+                            remoteId = remoteId,
                             title = title,
                             content = content,
                             unlockAtMillis = unlockAtMillis,
                             isOpened = isOpened,
-                            openedAt = openedAt,
-                            isDeleted = isDeleted,
+                            isDefault = isDefault,
+                            createdAt = createdAt,
                             updatedAt = updatedAt,
+                            isDeleted = false,
                             pendingSync = false
                         )
                     )
                 }
-            }.onFailure { ex ->
-                Log.w(TAG, "Skipping malformed envelope doc ${doc.id}", ex)
+            } else if (!existing.pendingSync || updatedAt >= existing.updatedAt) {
+                dao.insertEnvelope(
+                    existing.copy(
+                        title = title,
+                        content = content,
+                        unlockAtMillis = unlockAtMillis,
+                        isOpened = isOpened,
+                        isDeleted = isDeleted,
+                        updatedAt = updatedAt,
+                        pendingSync = false
+                    )
+                )
             }
         }
     }
 
     private suspend fun mergeMilestones(docs: List<DocumentSnapshot>) {
         docs.forEach { doc ->
-            runCatching {
-                val remoteId = doc.id
-                val title = doc.safeString("title", "name") ?: return@runCatching
-                val dateLabel = doc.safeString("dateLabel", "date") ?: "A Special Day"
-                val storyNote = doc.safeString("storyNote", "note", "description", "text") ?: ""
-                val category = doc.safeString("category") ?: "Major Milestone"
-                val addedBy = doc.safeString("addedBy") ?: "Rick"
-                val remoteImageUrl = doc.safeString("remoteImageUrl", "imageUrl")
-                val remoteVoiceUrl = doc.safeString("remoteVoiceUrl", "voiceUrl", "audioUrl")
-                val inlinePhotoBase64 = doc.safeString(
-                    "inlinePhotoBase64",
-                    "mediaBase64",
-                    "photoBase64",
-                    "imageBase64"
-                )
-                val inlineAudioBase64 = doc.safeString(
-                    "inlineAudioBase64",
-                    "audioBase64",
-                    "voiceBase64"
-                )
-                val voiceDurationMs = doc.safeLong("voiceDurationMs") ?: 0L
-                val isDefault = doc.safeBoolean("isDefault") ?: false
-                val isDeleted = doc.safeBoolean("isDeleted") ?: false
-                val createdAt = doc.safeLong("createdAt") ?: System.currentTimeMillis()
-                val updatedAt = doc.safeLong("updatedAt") ?: createdAt
-                val milestoneDateMillis = doc.safeLong("milestoneDateMillis", "dateMillis")
-                    ?: SeedData.seedMilestoneDateMillis(remoteId)
-                    ?: TimeUtils.parseDateMillis(dateLabel)
-                    ?: createdAt
+            val remoteId = doc.id
+            val title = doc.getString("title") ?: return@forEach
+            val dateLabel = doc.getString("dateLabel") ?: "A Special Day"
+            val storyNote = doc.getString("storyNote") ?: ""
+            val category = doc.getString("category") ?: "Major Milestone"
+            val addedBy = doc.getString("addedBy") ?: "Rick"
+            val remoteImageUrl = doc.getString("remoteImageUrl")
+            val remoteVoiceUrl = doc.getString("remoteVoiceUrl")
+            val inlinePhotoBase64 = doc.getString("inlinePhotoBase64")
+            val inlineAudioBase64 = doc.getString("inlineAudioBase64")
+            val voiceDurationMs = doc.getLong("voiceDurationMs") ?: 0L
+            val isDefault = doc.getBoolean("isDefault") ?: false
+            val isDeleted = doc.getBoolean("isDeleted") ?: false
+            val createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+            val updatedAt = doc.getLong("updatedAt") ?: createdAt
 
-                val existing = dao.getMilestoneByRemoteId(remoteId)
-                if (existing != null && existing.pendingSync && existing.updatedAt > updatedAt) {
-                    return@runCatching
-                }
-
-                if (isDeleted) {
-                    if (existing != null) {
-                        dao.insertMilestone(
-                            existing.copy(
-                                isDeleted = true,
-                                updatedAt = updatedAt,
-                                pendingSync = false
-                            )
-                        )
-                    }
-                    return@runCatching
-                }
-
-                val existingImageValid = existing?.imageUri?.takeIf { localFileExists(it) }
-                val resolvedLocalImage = existingImageValid ?: resolveRemoteMediaToLocalCache(
-                    remoteUrl = remoteImageUrl,
-                    inlineBase64 = inlinePhotoBase64,
-                    cacheKey = "story_img_$remoteId",
-                    extension = ".jpg",
-                    asFileUri = true
-                ) ?: remoteImageUrl
-
-                val existingVoiceValid = existing?.voiceNotePath?.takeIf { localFileExists(it) }
-                val resolvedLocalVoice = existingVoiceValid ?: resolveRemoteMediaToLocalCache(
-                    remoteUrl = remoteVoiceUrl,
-                    inlineBase64 = inlineAudioBase64,
-                    cacheKey = "story_voice_$remoteId",
-                    extension = ".m4a",
-                    asFileUri = false
-                ) ?: remoteVoiceUrl
-
-                val merged = (existing ?: StoryMilestoneEntity(
-                    remoteId = remoteId,
-                    title = title,
-                    dateLabel = dateLabel,
-                    storyNote = storyNote
-                )).copy(
-                    title = title,
-                    dateLabel = dateLabel,
-                    storyNote = storyNote,
-                    category = category,
-                    addedBy = addedBy,
-                    imageUri = resolvedLocalImage,
-                    remoteImageUrl = remoteImageUrl ?: existing?.remoteImageUrl,
-                    voiceNotePath = resolvedLocalVoice,
-                    remoteVoiceUrl = remoteVoiceUrl ?: existing?.remoteVoiceUrl,
-                    voiceDurationMs = voiceDurationMs,
-                    isDefault = isDefault,
-                    milestoneDateMillis = milestoneDateMillis,
-                    createdAt = createdAt,
-                    updatedAt = updatedAt,
-                    isDeleted = false,
-                    pendingSync = false
-                )
-                dao.insertMilestone(merged)
-            }.onFailure { ex ->
-                Log.w(TAG, "Skipping malformed milestone doc ${doc.id}", ex)
+            val existing = dao.getMilestoneByRemoteId(remoteId)
+            if (existing != null && existing.pendingSync && existing.updatedAt > updatedAt) {
+                return@forEach
             }
-        }
-    }
 
-    private suspend fun mergeCountdowns(docs: List<DocumentSnapshot>) {
-        var cloudSelectedRemoteId: String? = null
-        docs.forEach { doc ->
-            runCatching {
-                val remoteId = doc.id
-                val title = doc.safeString("title") ?: return@runCatching
-                val targetMillis = doc.safeLong("targetMillis") ?: return@runCatching
-                val isSelected = doc.safeBoolean("isSelected") ?: false
-                val isDefault = doc.safeBoolean("isDefault") ?: false
-                val isDeleted = doc.safeBoolean("isDeleted") ?: false
-                val createdAt = doc.safeLong("createdAt") ?: System.currentTimeMillis()
-                val updatedAt = doc.safeLong("updatedAt") ?: createdAt
-
-                if (isSelected && !isDeleted) {
-                    cloudSelectedRemoteId = remoteId
-                }
-
-                val existing = dao.getCountdownByRemoteId(remoteId)
-                if (existing == null) {
-                    if (!isDeleted) {
-                        dao.insertCountdown(
-                            CountdownEntity(
-                                remoteId = remoteId,
-                                title = title,
-                                targetMillis = targetMillis,
-                                isSelected = isSelected,
-                                isDefault = isDefault,
-                                createdAt = createdAt,
-                                updatedAt = updatedAt,
-                                isDeleted = false,
-                                pendingSync = false
-                            )
-                        )
-                    }
-                } else if (!existing.pendingSync || updatedAt >= existing.updatedAt) {
-                    dao.insertCountdown(
+            if (isDeleted) {
+                if (existing != null) {
+                    dao.insertMilestone(
                         existing.copy(
-                            title = title,
-                            targetMillis = targetMillis,
-                            isSelected = isSelected,
-                            isDeleted = isDeleted,
+                            isDeleted = true,
                             updatedAt = updatedAt,
                             pendingSync = false
                         )
                     )
                 }
-            }.onFailure { ex ->
-                Log.w(TAG, "Skipping malformed countdown doc ${doc.id}", ex)
+                return@forEach
             }
-        }
 
-        val targetActiveId = latestRemoteActiveCountdownId ?: cloudSelectedRemoteId
-        if (!targetActiveId.isNullOrBlank()) {
-            val match = dao.getCountdownByRemoteId(targetActiveId)
-            val hasPendingSelection = dao.getPendingCountdowns().any { it.isSelected && !it.isDeleted }
-            if (match != null && !match.isDeleted && !hasPendingSelection) {
-                dao.selectCountdownByRemoteId(targetActiveId)
+            val existingImageValid = existing?.imageUri?.takeIf { localFileExists(it) }
+            val resolvedLocalImage = existingImageValid ?: resolveRemoteMediaToLocalCache(
+                remoteUrl = remoteImageUrl,
+                inlineBase64 = inlinePhotoBase64,
+                cacheKey = "story_img_$remoteId",
+                extension = ".jpg",
+                asFileUri = true
+            ) ?: remoteImageUrl
+
+            val existingVoiceValid = existing?.voiceNotePath?.takeIf { localFileExists(it) }
+            val resolvedLocalVoice = existingVoiceValid ?: resolveRemoteMediaToLocalCache(
+                remoteUrl = remoteVoiceUrl,
+                inlineBase64 = inlineAudioBase64,
+                cacheKey = "story_voice_$remoteId",
+                extension = ".m4a",
+                asFileUri = false
+            ) ?: remoteVoiceUrl
+
+            val merged = (existing ?: StoryMilestoneEntity(
+                remoteId = remoteId,
+                title = title,
+                dateLabel = dateLabel,
+                storyNote = storyNote
+            )).copy(
+                title = title,
+                dateLabel = dateLabel,
+                storyNote = storyNote,
+                category = category,
+                addedBy = addedBy,
+                imageUri = resolvedLocalImage,
+                remoteImageUrl = remoteImageUrl ?: existing?.remoteImageUrl,
+                voiceNotePath = resolvedLocalVoice,
+                remoteVoiceUrl = remoteVoiceUrl ?: existing?.remoteVoiceUrl,
+                voiceDurationMs = voiceDurationMs,
+                isDefault = isDefault,
+                createdAt = createdAt,
+                updatedAt = updatedAt,
+                isDeleted = false,
+                pendingSync = false
+            )
+            dao.insertMilestone(merged)
+        }
+    }
+
+    private suspend fun mergeCountdowns(docs: List<DocumentSnapshot>) {
+        docs.forEach { doc ->
+            val remoteId = doc.id
+            val title = doc.getString("title") ?: return@forEach
+            val targetMillis = doc.getLong("targetMillis") ?: return@forEach
+            val isSelected = doc.getBoolean("isSelected") ?: false
+            val isDefault = doc.getBoolean("isDefault") ?: false
+            val isDeleted = doc.getBoolean("isDeleted") ?: false
+            val createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+            val updatedAt = doc.getLong("updatedAt") ?: createdAt
+
+            val existing = dao.getCountdownByRemoteId(remoteId)
+            if (existing == null) {
+                if (!isDeleted) {
+                    dao.insertCountdown(
+                        CountdownEntity(
+                            remoteId = remoteId,
+                            title = title,
+                            targetMillis = targetMillis,
+                            isSelected = isSelected,
+                            isDefault = isDefault,
+                            createdAt = createdAt,
+                            updatedAt = updatedAt,
+                            isDeleted = false,
+                            pendingSync = false
+                        )
+                    )
+                }
+            } else if (!existing.pendingSync || updatedAt >= existing.updatedAt) {
+                dao.insertCountdown(
+                    existing.copy(
+                        title = title,
+                        targetMillis = targetMillis,
+                        isSelected = isSelected,
+                        isDeleted = isDeleted,
+                        updatedAt = updatedAt,
+                        pendingSync = false
+                    )
+                )
             }
         }
     }
 
     private suspend fun mergeAlbumPhotos(docs: List<DocumentSnapshot>) {
         docs.forEach { doc ->
-            runCatching {
-                val remoteId = doc.id
-                val caption = doc.safeString("caption") ?: ""
-                val dateLabel = doc.safeString("dateLabel", "date") ?: ""
-                val remoteImageUrl = doc.safeString("remoteImageUrl", "imageUrl")
-                val inlinePhotoBase64 = doc.safeString(
-                    "inlinePhotoBase64",
-                    "mediaBase64",
-                    "photoBase64",
-                    "imageBase64"
-                )
-                val isDeleted = doc.safeBoolean("isDeleted") ?: false
-                val createdAt = doc.safeLong("createdAt") ?: System.currentTimeMillis()
-                val updatedAt = doc.safeLong("updatedAt") ?: createdAt
+            val remoteId = doc.id
+            val caption = doc.getString("caption") ?: ""
+            val dateLabel = doc.getString("dateLabel") ?: ""
+            val remoteImageUrl = doc.getString("remoteImageUrl")
+            val inlinePhotoBase64 = doc.getString("inlinePhotoBase64")
+            val isDeleted = doc.getBoolean("isDeleted") ?: false
+            val createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+            val updatedAt = doc.getLong("updatedAt") ?: createdAt
 
-                val existing = dao.getAlbumPhotoByRemoteId(remoteId)
-                if (existing != null && existing.pendingSync && existing.updatedAt > updatedAt) {
-                    return@runCatching
-                }
+            val existing = dao.getAlbumPhotoByRemoteId(remoteId)
+            if (existing != null && existing.pendingSync && existing.updatedAt > updatedAt) {
+                return@forEach
+            }
 
-                if (isDeleted) {
-                    if (existing != null) {
-                        dao.insertAlbumPhoto(
-                            existing.copy(
-                                isDeleted = true,
-                                updatedAt = updatedAt,
-                                pendingSync = false
-                            )
+            if (isDeleted) {
+                if (existing != null) {
+                    dao.insertAlbumPhoto(
+                        existing.copy(
+                            isDeleted = true,
+                            updatedAt = updatedAt,
+                            pendingSync = false
                         )
-                    }
-                    return@runCatching
-                }
-
-                val existingImageValid = existing?.imageUri?.takeIf { localFileExists(it) }
-                val resolvedLocalImage = existingImageValid ?: resolveRemoteMediaToLocalCache(
-                    remoteUrl = remoteImageUrl,
-                    inlineBase64 = inlinePhotoBase64,
-                    cacheKey = "album_img_$remoteId",
-                    extension = ".jpg",
-                    asFileUri = true
-                ) ?: remoteImageUrl ?: return@runCatching
-
-                val merged = (existing ?: AlbumPhotoEntity(
-                    remoteId = remoteId,
-                    imageUri = resolvedLocalImage
-                )).copy(
-                    imageUri = resolvedLocalImage,
-                    remoteImageUrl = remoteImageUrl ?: existing?.remoteImageUrl,
-                    caption = caption,
-                    dateLabel = dateLabel,
-                    createdAt = createdAt,
-                    updatedAt = updatedAt,
-                    isDeleted = false,
-                    pendingSync = false
-                )
-                dao.insertAlbumPhoto(merged)
-            }.onFailure { ex ->
-                Log.w(TAG, "Skipping malformed album doc ${doc.id}", ex)
-            }
-        }
-    }
-
-    private suspend fun mergeChatMessages(docs: List<DocumentSnapshot>) {
-        docs.forEach { doc ->
-            runCatching {
-                val remoteId = doc.id
-                val sender = doc.safeString("sender") ?: "Rick"
-                val text = doc.safeString("text") ?: ""
-                val mediaUrl = doc.safeString("mediaUrl")
-                val mediaData = doc.safeString("mediaBase64", "mediaData", "inlineMediaBase64")
-                val mediaType = doc.safeString("mediaType") ?: "text"
-                val voiceDurationMs = doc.safeLong("voiceDurationMs") ?: 0L
-                val timestamp = doc.safeLong("timestamp") ?: System.currentTimeMillis()
-                val isDeleted = doc.safeBoolean("isDeleted") ?: false
-
-                val existing = dao.getChatMessageByRemoteId(remoteId)
-                if (existing != null && existing.pendingSync && existing.timestamp > timestamp) {
-                    return@runCatching
-                }
-
-                if (isDeleted) {
-                    if (existing != null) {
-                        dao.updateChatMessage(existing.copy(isDeleted = true, pendingSync = false))
-                    }
-                    return@runCatching
-                }
-
-                val existingLocalValid = existing?.localMediaPath?.takeIf { localFileExists(it) }
-                val resolvedLocalMedia = existingLocalValid ?: when (mediaType) {
-                    "image" -> resolveRemoteMediaToLocalCache(
-                        remoteUrl = mediaUrl,
-                        inlineBase64 = mediaData,
-                        cacheKey = "chat_img_$remoteId",
-                        extension = ".jpg",
-                        asFileUri = true
                     )
-                    "audio" -> resolveRemoteMediaToLocalCache(
-                        remoteUrl = mediaUrl,
-                        inlineBase64 = mediaData,
-                        cacheKey = "chat_audio_$remoteId",
-                        extension = ".m4a",
-                        asFileUri = false
-                    )
-                    else -> null
                 }
-
-                val merged = (existing ?: ChatMessageEntity(
-                    remoteId = remoteId,
-                    sender = sender,
-                    text = text
-                )).copy(
-                    sender = sender,
-                    text = text,
-                    mediaUrl = mediaUrl ?: existing?.mediaUrl,
-                    mediaData = mediaData ?: existing?.mediaData,
-                    localMediaPath = resolvedLocalMedia ?: existing?.localMediaPath,
-                    mediaType = mediaType,
-                    voiceDurationMs = voiceDurationMs,
-                    timestamp = timestamp,
-                    isDeleted = false,
-                    pendingSync = false
-                )
-                dao.insertChatMessage(merged)
-            }.onFailure { ex ->
-                Log.w(TAG, "Skipping malformed message doc ${doc.id}", ex)
+                return@forEach
             }
+
+            val existingImageValid = existing?.imageUri?.takeIf { localFileExists(it) }
+            val resolvedLocalImage = existingImageValid ?: resolveRemoteMediaToLocalCache(
+                remoteUrl = remoteImageUrl,
+                inlineBase64 = inlinePhotoBase64,
+                cacheKey = "album_img_$remoteId",
+                extension = ".jpg",
+                asFileUri = true
+            ) ?: remoteImageUrl ?: return@forEach
+
+            val merged = (existing ?: AlbumPhotoEntity(
+                remoteId = remoteId,
+                imageUri = resolvedLocalImage
+            )).copy(
+                imageUri = resolvedLocalImage,
+                remoteImageUrl = remoteImageUrl ?: existing?.remoteImageUrl,
+                caption = caption,
+                dateLabel = dateLabel,
+                createdAt = createdAt,
+                updatedAt = updatedAt,
+                isDeleted = false,
+                pendingSync = false
+            )
+            dao.insertAlbumPhoto(merged)
         }
     }
 
@@ -886,7 +676,6 @@ class FirebaseSyncManager(
                         "content" to env.content,
                         "unlockAtMillis" to env.unlockAtMillis,
                         "isOpened" to env.isOpened,
-                        "openedAt" to env.openedAt,
                         "isDefault" to env.isDefault,
                         "isDeleted" to env.isDeleted,
                         "createdAt" to env.createdAt,
@@ -939,17 +728,36 @@ class FirebaseSyncManager(
                     }
                 }
 
-                // 4. Push pending Story Milestones (Firestore inline Base64 on Spark tier)
+                // 4. Push pending Story Milestones (+ Storage upload / Spark-tier fallback)
                 dao.getPendingMilestones().forEach { m ->
                     val rId = m.remoteId.ifBlank { "milestone_${m.id}" }
                     val path = "${coupleDoc.path}/$SUB_MILESTONES/$rId"
                     try {
-                        val inlineImg = if (!m.isDeleted && !m.imageUri.isNullOrBlank()) {
-                            encodeInlineMedia(m.imageUri, isImage = true)
-                        } else null
-                        val inlineVoice = if (!m.isDeleted && !m.voiceNotePath.isNullOrBlank()) {
-                            encodeInlineMedia(m.voiceNotePath, isImage = false)
-                        } else null
+                        var remoteImg = m.remoteImageUrl
+                        var inlineImg: String? = null
+                        if (!m.isDeleted && !m.imageUri.isNullOrBlank() && remoteImg.isNullOrBlank()) {
+                            val uploadRes = uploadMediaWithSparkFallback(
+                                localPathOrUri = m.imageUri,
+                                mediaTypeFolder = "story_photos",
+                                fileName = "${rId}.jpg",
+                                isImage = true
+                            )
+                            remoteImg = uploadRes.downloadUrl
+                            inlineImg = uploadRes.inlineBase64Fallback
+                        }
+
+                        var remoteVoice = m.remoteVoiceUrl
+                        var inlineVoice: String? = null
+                        if (!m.isDeleted && !m.voiceNotePath.isNullOrBlank() && remoteVoice.isNullOrBlank()) {
+                            val uploadRes = uploadMediaWithSparkFallback(
+                                localPathOrUri = m.voiceNotePath,
+                                mediaTypeFolder = "voice_notes",
+                                fileName = "${rId}.m4a",
+                                isImage = false
+                            )
+                            remoteVoice = uploadRes.downloadUrl
+                            inlineVoice = uploadRes.inlineBase64Fallback
+                        }
 
                         val payload = hashMapOf<String, Any?>(
                             "title" to m.title,
@@ -957,12 +765,11 @@ class FirebaseSyncManager(
                             "storyNote" to m.storyNote,
                             "category" to m.category,
                             "addedBy" to m.addedBy,
-                            "remoteImageUrl" to m.remoteImageUrl,
-                            "remoteVoiceUrl" to m.remoteVoiceUrl,
+                            "remoteImageUrl" to remoteImg,
+                            "remoteVoiceUrl" to remoteVoice,
                             "voiceDurationMs" to m.voiceDurationMs,
                             "isDefault" to m.isDefault,
                             "isDeleted" to m.isDeleted,
-                            "milestoneDateMillis" to m.milestoneDateMillis,
                             "createdAt" to m.createdAt,
                             "updatedAt" to m.updatedAt
                         )
@@ -973,7 +780,13 @@ class FirebaseSyncManager(
                             .set(payload, SetOptions.merge())
                             .awaitTask()
 
-                        dao.updateMilestone(m.copy(pendingSync = false))
+                        dao.updateMilestone(
+                            m.copy(
+                                remoteImageUrl = remoteImg,
+                                remoteVoiceUrl = remoteVoice,
+                                pendingSync = false
+                            )
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -981,19 +794,28 @@ class FirebaseSyncManager(
                     }
                 }
 
-                // 5. Push pending Album Photos (Firestore inline Base64 on Spark tier)
+                // 5. Push pending Album Photos (+ Storage upload / Spark-tier fallback)
                 dao.getPendingAlbumPhotos().forEach { p ->
                     val rId = p.remoteId.ifBlank { "album_${p.id}" }
                     val path = "${coupleDoc.path}/$SUB_ALBUM_PHOTOS/$rId"
                     try {
-                        val inlineImg = if (!p.isDeleted && p.imageUri.isNotBlank()) {
-                            encodeInlineMedia(p.imageUri, isImage = true)
-                        } else null
+                        var remoteImg = p.remoteImageUrl
+                        var inlineImg: String? = null
+                        if (!p.isDeleted && p.imageUri.isNotBlank() && remoteImg.isNullOrBlank()) {
+                            val uploadRes = uploadMediaWithSparkFallback(
+                                localPathOrUri = p.imageUri,
+                                mediaTypeFolder = "album_photos",
+                                fileName = "${rId}.jpg",
+                                isImage = true
+                            )
+                            remoteImg = uploadRes.downloadUrl
+                            inlineImg = uploadRes.inlineBase64Fallback
+                        }
 
                         val payload = hashMapOf<String, Any?>(
                             "caption" to p.caption,
                             "dateLabel" to p.dateLabel,
-                            "remoteImageUrl" to p.remoteImageUrl,
+                            "remoteImageUrl" to remoteImg,
                             "isDeleted" to p.isDeleted,
                             "createdAt" to p.createdAt,
                             "updatedAt" to p.updatedAt
@@ -1004,92 +826,12 @@ class FirebaseSyncManager(
                             .set(payload, SetOptions.merge())
                             .awaitTask()
 
-                        dao.updateAlbumPhoto(p.copy(pendingSync = false))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        handleFirestoreError(e, OperationType.WRITE, path)
-                    }
-                }
-
-                // 6. Push pending Private Couple DMs (Base64 directly inside Firestore messages)
-                dao.getPendingChatMessages().forEach { msg ->
-                    val rId = msg.remoteId.ifBlank { "msg_${msg.id}" }
-                    val path = "${coupleDoc.path}/$SUB_MESSAGES/$rId"
-                    try {
-                        var encodedMediaData = msg.mediaData
-                        if (!msg.isDeleted && msg.mediaType != "text" && encodedMediaData.isNullOrBlank()) {
-                            val localPath = msg.localMediaPath
-                            if (!localPath.isNullOrBlank()) {
-                                val isImage = msg.mediaType == "image"
-                                encodedMediaData = encodeInlineMedia(localPath, isImage = isImage)
-                                if (encodedMediaData == null) {
-                                    _chatMediaError.value = if (isImage) {
-                                        "Photo couldn't be compressed under 250 KB."
-                                    } else {
-                                        "Voice note couldn't be encoded under 250 KB."
-                                    }
-                                }
-                            }
-                        }
-
-                        val payload = hashMapOf<String, Any?>(
-                            "sender" to msg.sender,
-                            "text" to msg.text,
-                            "mediaType" to msg.mediaType,
-                            "voiceDurationMs" to msg.voiceDurationMs,
-                            "timestamp" to msg.timestamp,
-                            "isDeleted" to msg.isDeleted
-                        )
-                        if (!encodedMediaData.isNullOrBlank()) {
-                            if (encodedMediaData.length > ChatMediaHelper.MAX_BASE64_CHARS) {
-                                _chatMediaError.value =
-                                    "Media Base64 (${encodedMediaData.length / 1024} KB) exceeds 700 KB limit."
-                                return@forEach
-                            }
-                            payload["mediaBase64"] = encodedMediaData
-                        }
-                        if (!msg.mediaUrl.isNullOrBlank()) {
-                            payload["mediaUrl"] = msg.mediaUrl
-                        }
-
-                        coupleDoc.collection(SUB_MESSAGES).document(rId)
-                            .set(payload, SetOptions.merge())
-                            .awaitTask()
-
-                        dao.updateChatMessage(
-                            msg.copy(
-                                mediaData = encodedMediaData ?: msg.mediaData,
+                        dao.updateAlbumPhoto(
+                            p.copy(
+                                remoteImageUrl = remoteImg,
                                 pendingSync = false
                             )
                         )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        handleFirestoreError(e, OperationType.WRITE, path)
-                        _chatMediaError.value = "Failed to sync message: ${e.localizedMessage ?: "check connection"}"
-                    }
-                }
-
-                // 7. Push pending Truth or Dare Prompts
-                dao.getPendingTruthOrDarePrompts().forEach { item ->
-                    val rId = item.remoteId.ifBlank { "tod_${item.id}" }
-                    val path = "${coupleDoc.path}/$SUB_TRUTH_OR_DARE/$rId"
-                    try {
-                        val payload = hashMapOf<String, Any?>(
-                            "type" to item.type,
-                            "prompt" to item.prompt,
-                            "addedBy" to item.addedBy,
-                            "isDefault" to item.isDefault,
-                            "isCustom" to !item.isDefault,
-                            "isDeleted" to item.isDeleted,
-                            "createdAt" to item.createdAt,
-                            "updatedAt" to item.updatedAt
-                        )
-                        coupleDoc.collection(SUB_TRUTH_OR_DARE).document(rId)
-                            .set(payload, SetOptions.merge())
-                            .awaitTask()
-                        dao.clearTruthOrDarePending(item.id)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -1099,195 +841,6 @@ class FirebaseSyncManager(
             } finally {
                 _isUploadingOrPushing.value = false
             }
-        }
-    }
-
-    private suspend fun mergeTruthOrDareSnapshot(
-        docs: List<DocumentSnapshot>,
-        isFromCache: Boolean
-    ) {
-        val stateDoc = docs.firstOrNull { it.id == DOC_TOD_ACTIVE_STATE }
-        if (stateDoc != null && stateDoc.exists()) {
-            _truthOrDareActiveState.value = TruthOrDareActiveState(
-                activePromptId = stateDoc.safeString("activePromptId") ?: "",
-                activeType = stateDoc.safeString("activeType")
-                    ?.lowercase()
-                    ?.takeIf { it == TruthOrDareActiveState.TYPE_DARE }
-                    ?: TruthOrDareActiveState.TYPE_TRUTH,
-                activePromptText = stateDoc.safeString("activePromptText") ?: "",
-                activeAddedBy = stateDoc.safeString("activeAddedBy") ?: "Us",
-                pickedBy = stateDoc.safeString("pickedBy") ?: "Rick",
-                roundCount = stateDoc.safeLong("roundCount") ?: 0L,
-                updatedAt = stateDoc.safeLong("updatedAt") ?: 0L
-            )
-        }
-
-        val promptDocs = docs.filter { it.id != DOC_TOD_ACTIVE_STATE }
-        if (promptDocs.isEmpty() && !isFromCache && !hasAttemptedCloudTodSeed) {
-            hasAttemptedCloudTodSeed = true
-            pushDefaultTruthOrDarePrompts()
-            return
-        }
-
-        promptDocs.forEach { doc ->
-            runCatching {
-                val remoteId = doc.id
-                val promptText = doc.safeString("prompt", "text", "question") ?: return@runCatching
-                val rawType = (doc.safeString("type", "mode") ?: "truth").lowercase()
-                val normalizedType = if (rawType == TruthOrDareActiveState.TYPE_DARE) {
-                    TruthOrDareActiveState.TYPE_DARE
-                } else {
-                    TruthOrDareActiveState.TYPE_TRUTH
-                }
-                val addedBy = doc.safeString("addedBy") ?: "Us"
-                val isDefault = doc.safeBoolean("isDefault") ?: false
-                val isDeleted = doc.safeBoolean("isDeleted") ?: false
-                val createdAt = doc.safeLong("createdAt") ?: System.currentTimeMillis()
-                val updatedAt = doc.safeLong("updatedAt") ?: createdAt
-
-                val existing = dao.getTruthOrDareByRemoteId(remoteId)
-                if (existing == null) {
-                    if (!isDeleted) {
-                        dao.insertTruthOrDarePrompt(
-                            TruthOrDarePromptEntity(
-                                remoteId = remoteId,
-                                type = normalizedType,
-                                prompt = promptText,
-                                addedBy = addedBy,
-                                isDefault = isDefault,
-                                createdAt = createdAt,
-                                updatedAt = updatedAt,
-                                isDeleted = false,
-                                pendingSync = false
-                            )
-                        )
-                    }
-                } else if (!existing.pendingSync || updatedAt >= existing.updatedAt) {
-                    dao.insertTruthOrDarePrompt(
-                        existing.copy(
-                            type = normalizedType,
-                            prompt = promptText,
-                            addedBy = addedBy,
-                            isDefault = isDefault,
-                            isDeleted = isDeleted,
-                            updatedAt = updatedAt,
-                            pendingSync = false
-                        )
-                    )
-                }
-            }.onFailure { ex ->
-                Log.w(TAG, "Skipping malformed truth_or_dare doc ${doc.id}", ex)
-            }
-        }
-    }
-
-    private suspend fun pushDefaultTruthOrDarePrompts() {
-        val db = firestore ?: return
-        val todCol = db.collection(COLLECTION_COUPLES)
-            .document(COUPLE_ID)
-            .collection(SUB_TRUTH_OR_DARE)
-        try {
-            val batch = db.batch()
-            SeedData.initialTruthOrDarePrompts.forEach { item ->
-                val payload = hashMapOf<String, Any?>(
-                    "type" to item.type,
-                    "prompt" to item.prompt,
-                    "addedBy" to item.addedBy,
-                    "isDefault" to true,
-                    "isCustom" to false,
-                    "isDeleted" to false,
-                    "createdAt" to item.createdAt,
-                    "updatedAt" to item.updatedAt
-                )
-                batch.set(todCol.document(item.remoteId), payload, SetOptions.merge())
-            }
-            batch.commit().awaitTask()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, todCol.path)
-        }
-    }
-
-    suspend fun pushTruthOrDareActiveState(state: TruthOrDareActiveState) = withContext(Dispatchers.IO) {
-        _truthOrDareActiveState.value = state
-        val db = firestore ?: return@withContext
-        val stateDoc = db.collection(COLLECTION_COUPLES)
-            .document(COUPLE_ID)
-            .collection(SUB_TRUTH_OR_DARE)
-            .document(DOC_TOD_ACTIVE_STATE)
-        try {
-            val payload = mapOf(
-                "activePromptId" to state.activePromptId,
-                "activeType" to state.activeType,
-                "activePromptText" to state.activePromptText,
-                "activeAddedBy" to state.activeAddedBy,
-                "pickedBy" to state.pickedBy,
-                "roundCount" to state.roundCount,
-                "updatedAt" to state.updatedAt
-            )
-            stateDoc.set(payload, SetOptions.merge()).awaitTask()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, stateDoc.path)
-        }
-    }
-
-    fun reportChatMediaError(message: String) {
-        _chatMediaError.value = message
-    }
-
-    fun clearChatMediaError() {
-        _chatMediaError.value = null
-    }
-
-    fun clearSyncError() {
-        _syncErrorBanner.value = null
-        _listenerNotice.value = null
-    }
-
-    suspend fun pushChatTheme(themeId: String) = withContext(Dispatchers.IO) {
-        val db = firestore ?: return@withContext
-        val coupleDoc = db.collection(COLLECTION_COUPLES).document(COUPLE_ID)
-        try {
-            coupleDoc.set(
-                mapOf(
-                    "chatThemeId" to themeId,
-                    "updatedAt" to System.currentTimeMillis()
-                ),
-                SetOptions.merge()
-            ).awaitTask()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, coupleDoc.path)
-        }
-    }
-
-    suspend fun pushCallState(state: CallSessionState) = withContext(Dispatchers.IO) {
-        _callSessionState.value = state
-        val db = firestore ?: return@withContext
-        val callDoc = db.collection(COLLECTION_COUPLES)
-            .document(COUPLE_ID)
-            .collection(SUB_CALLS)
-            .document(DOC_ACTIVE_CALL)
-        try {
-            val payload = mapOf(
-                "callId" to state.callId,
-                "channelName" to state.channelName,
-                "caller" to state.caller,
-                "callee" to state.callee,
-                "callType" to state.callType,
-                "status" to state.status,
-                "startedAt" to state.startedAt,
-                "updatedAt" to state.updatedAt
-            )
-            callDoc.set(payload, SetOptions.merge()).awaitTask()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, callDoc.path)
         }
     }
 
@@ -1333,16 +886,78 @@ class FirebaseSyncManager(
             }
         }
 
-    private suspend fun encodeInlineMedia(
+    private data class MediaUploadOutcome(
+        val downloadUrl: String? = null,
+        val inlineBase64Fallback: String? = null
+    )
+
+    private suspend fun uploadMediaWithSparkFallback(
         localPathOrUri: String,
+        mediaTypeFolder: String,
+        fileName: String,
         isImage: Boolean
-    ): String? {
-        return if (isImage) {
-            ChatMediaHelper.compressFileToJpegBase64(localPathOrUri).getOrNull()
+    ): MediaUploadOutcome {
+        val file = resolveLocalFile(localPathOrUri) ?: return MediaUploadOutcome()
+        if (!file.exists() || !file.isFile) return MediaUploadOutcome()
+
+        val fbStorage = storage
+        if (fbStorage != null) {
+            try {
+                val ref = fbStorage.reference.child("media/$COUPLE_ID/$mediaTypeFolder/$fileName")
+                ref.putFile(Uri.fromFile(file)).awaitTask()
+                val downloadUrl = ref.downloadUrl.awaitTask().toString()
+                _storageFallbackActive.value = false
+                return MediaUploadOutcome(downloadUrl = downloadUrl)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Free Spark tier billing upgrade required, bucket unconfigured, or permission/offline error
+                Log.w(TAG, "Firebase Storage upload unavailable, activating Spark-tier fallback", e)
+                _storageFallbackActive.value = true
+            }
         } else {
-            ChatMediaHelper.encodeAudioFileToBase64(localPathOrUri).getOrNull()
+            _storageFallbackActive.value = true
         }
+
+        // Clean Spark-tier fallback: keep original high-res locally, send compact inline media in Firestore
+        val fallbackBase64 = if (isImage) {
+            compressImageToBase64(file)
+        } else if (file.length() <= MAX_INLINE_AUDIO_BYTES) {
+            runCatching {
+                Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+            }.getOrNull()
+        } else {
+            null
+        }
+        return MediaUploadOutcome(inlineBase64Fallback = fallbackBase64)
     }
+
+    private fun compressImageToBase64(file: File): String? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > 520 || bounds.outHeight / sampleSize > 520) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return@runCatching null
+
+        var quality = 62
+        var bytes: ByteArray
+        do {
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            bytes = out.toByteArray()
+            quality -= 12
+        } while (bytes.size > MAX_INLINE_PHOTO_BYTES && quality >= 24)
+        bitmap.recycle()
+
+        if (bytes.size <= MAX_INLINE_PHOTO_BYTES) {
+            Base64.encodeToString(bytes, Base64.NO_WRAP)
+        } else {
+            null
+        }
+    }.getOrNull()
 
     private suspend fun resolveRemoteMediaToLocalCache(
         remoteUrl: String?,
@@ -1351,18 +966,7 @@ class FirebaseSyncManager(
         extension: String,
         asFileUri: Boolean
     ): String? = withContext(Dispatchers.IO) {
-        if (!inlineBase64.isNullOrBlank()) {
-            val cachedFromBase64 = ChatMediaHelper.decodeBase64ToCacheFile(
-                context = context,
-                base64Data = inlineBase64,
-                cacheKey = cacheKey,
-                extension = extension,
-                asFileUri = asFileUri
-            )
-            if (cachedFromBase64 != null) return@withContext cachedFromBase64
-        }
-
-        val cacheDir = File(context.cacheDir, "synced_media").apply {
+        val cacheDir = File(context.filesDir, "synced_media").apply {
             if (!exists()) mkdirs()
         }
         val targetFile = File(cacheDir, "$cacheKey$extension")
@@ -1370,17 +974,34 @@ class FirebaseSyncManager(
             return@withContext if (asFileUri) Uri.fromFile(targetFile).toString() else targetFile.absolutePath
         }
 
-        if (!remoteUrl.isNullOrBlank() && (remoteUrl.startsWith("http://") || remoteUrl.startsWith("https://"))) {
+        if (!remoteUrl.isNullOrBlank()) {
             val downloaded = runCatching {
-                URL(remoteUrl).openStream().use { input ->
-                    targetFile.outputStream().use { output ->
-                        input.copyTo(output)
+                val fbStorage = storage
+                if (fbStorage != null && remoteUrl.contains("firebasestorage")) {
+                    fbStorage.getReferenceFromUrl(remoteUrl).getFile(targetFile).awaitTask()
+                } else {
+                    URL(remoteUrl).openStream().use { input ->
+                        targetFile.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
                     }
                 }
                 targetFile.exists() && targetFile.length() > 0L
             }.getOrDefault(false)
 
             if (downloaded) {
+                return@withContext if (asFileUri) Uri.fromFile(targetFile).toString() else targetFile.absolutePath
+            }
+        }
+
+        if (!inlineBase64.isNullOrBlank()) {
+            val decoded = runCatching {
+                val bytes = Base64.decode(inlineBase64, Base64.DEFAULT)
+                targetFile.writeBytes(bytes)
+                targetFile.exists() && targetFile.length() > 0L
+            }.getOrDefault(false)
+
+            if (decoded) {
                 return@withContext if (asFileUri) Uri.fromFile(targetFile).toString() else targetFile.absolutePath
             }
         }
@@ -1409,62 +1030,13 @@ class FirebaseSyncManager(
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    private fun DocumentSnapshot.safeString(vararg keys: String): String? {
-        for (key in keys) {
-            val raw = get(key) ?: continue
-            val value = when (raw) {
-                is String -> raw
-                is Number, is Boolean -> raw.toString()
-                else -> null
-            }
-            if (value != null) return value
-        }
-        return null
-    }
-
-    private fun DocumentSnapshot.safeLong(vararg keys: String): Long? {
-        for (key in keys) {
-            val raw = get(key) ?: continue
-            val value = when (raw) {
-                is Number -> raw.toLong()
-                is Timestamp -> raw.toDate().time
-                is Date -> raw.time
-                is String -> raw.trim().toLongOrNull()
-                else -> null
-            }
-            if (value != null) return value
-        }
-        return null
-    }
-
-    private fun DocumentSnapshot.safeBoolean(vararg keys: String): Boolean? {
-        for (key in keys) {
-            val raw = get(key) ?: continue
-            val value = when (raw) {
-                is Boolean -> raw
-                is String -> raw.trim().lowercase().let {
-                    when (it) {
-                        "true" -> true
-                        "false" -> false
-                        else -> null
-                    }
-                }
-                is Number -> raw.toInt() != 0
-                else -> null
-            }
-            if (value != null) return value
-        }
-        return null
-    }
-
     private fun handleFirestoreError(
         exception: Throwable,
         operationType: OperationType,
         path: String?
     ) {
         val causes = generateSequence(exception) { it.cause }
-        val firestoreEx = causes.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
-        val rootError = firestoreEx
+        val rootError = causes.firstOrNull { it is FirebaseFirestoreException }
             ?: causes.firstOrNull { it !is CancellationException }
             ?: exception
 
@@ -1475,18 +1047,6 @@ class FirebaseSyncManager(
             put("coupleId", COUPLE_ID)
         }.toString()
         Log.e("FirestoreError", "Firestore Error: $json")
-
-        val code = firestoreEx?.code
-        val isOfflineUnavailable = !_isNetworkOnline.value &&
-            code == FirebaseFirestoreException.Code.UNAVAILABLE
-        if (!isOfflineUnavailable) {
-            val shortTarget = path?.substringAfterLast("/") ?: "Firestore"
-            val codeLabel = code?.name ?: rootError.javaClass.simpleName
-            val detailMsg = rootError.localizedMessage ?: "Check connection & Firestore rules"
-            val userMsg = "Firestore ${operationType.value} error ($shortTarget • $codeLabel): $detailMsg"
-            _listenerNotice.value = userMsg
-            _syncErrorBanner.value = userMsg
-        }
     }
 
     private suspend fun <T> Task<T>.awaitTask(): T = suspendCancellableCoroutine { cont ->

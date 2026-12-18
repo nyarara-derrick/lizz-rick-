@@ -44,7 +44,7 @@ object AppIconSwitcher {
 
         AppIconOption.entries.forEach { option ->
             val componentName = ComponentName(context.packageName, option.aliasClassName)
-            val newState = if (option == target && option != AppIconOption.BUTTERFLY) {
+            val newState = if (option == target) {
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED
             } else {
                 PackageManager.COMPONENT_ENABLED_STATE_DISABLED

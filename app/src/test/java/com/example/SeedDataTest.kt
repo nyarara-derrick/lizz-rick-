@@ -19,15 +19,6 @@ class SeedDataTest {
         assertTrue(SeedData.initialEnvelopes.all { it.remoteId.isNotBlank() })
         assertTrue(SeedData.initialMilestones.all { it.remoteId.isNotBlank() })
         assertTrue(SeedData.initialCountdowns.all { it.remoteId.isNotBlank() })
-        assertTrue(SeedData.initialTruthOrDarePrompts.any { it.type == "truth" })
-        assertTrue(SeedData.initialTruthOrDarePrompts.any { it.type == "dare" })
-        assertEquals(
-            SeedData.initialTruthOrDarePrompts.size,
-            SeedData.initialTruthOrDarePrompts.map { it.remoteId }.toSet().size
-        )
-        assertTrue(
-            SeedData.initialMilestones[0].milestoneDateMillis < SeedData.initialMilestones[1].milestoneDateMillis
-        )
     }
 
     @Test
@@ -48,8 +39,7 @@ class SeedDataTest {
         val allTexts = SeedData.generate1000LoveNotes().map { it.text } +
             SeedData.initialEnvelopes.flatMap { listOf(it.title, it.content) } +
             SeedData.initialMilestones.flatMap { listOf(it.title, it.storyNote) } +
-            SeedData.initialCountdowns.map { it.title } +
-            SeedData.initialTruthOrDarePrompts.map { it.prompt }
+            SeedData.initialCountdowns.map { it.title }
 
         allTexts.forEach { text ->
             val lower = text.lowercase()
@@ -57,18 +47,5 @@ class SeedDataTest {
                 assertFalse("Found forbidden term '$forbidden' in: $text", lower.contains(forbidden))
             }
         }
-    }
-
-    @Test
-    fun chatThemes_containsExpectedSyncedThemes() {
-        val ids = com.example.ui.theme.ChatThemes.all.map { it.id }
-        assertTrue(ids.contains("royal_purple_butterfly"))
-        assertTrue(ids.contains("velvet_plum"))
-        assertTrue(ids.contains("lavender_mist"))
-        assertTrue(ids.contains("midnight_rose"))
-        assertEquals(
-            com.example.ui.theme.ChatThemes.RoyalPurpleButterfly,
-            com.example.ui.theme.ChatThemes.byId("unknown_theme")
-        )
     }
 }

@@ -1,5 +1,4 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
-import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -17,54 +16,10 @@ android {
     applicationId = "com.aistudio.uslove.rlxmva"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.1"
+    versionCode = 1
+    versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-    val envProps = Properties()
-    val envFile = rootProject.file(".env")
-    if (envFile.exists()) {
-      envFile.inputStream().use { envProps.load(it) }
-    }
-    val rawAppId = (System.getenv("AGORA_APP_ID")?.takeIf {
-      it.isNotBlank() && it.trim() != "YOUR_AGORA_APP_ID"
-    }
-      ?: envProps.getProperty("AGORA_APP_ID")?.takeIf {
-        it.isNotBlank() && it.trim() != "YOUR_AGORA_APP_ID"
-      }
-      ?: "6d4cde0146dc42e588717fa64968b88b")
-      .trim()
-      .removeSurrounding("\"")
-      .replace("\\", "\\\\")
-      .replace("\"", "\\\"")
-    buildConfigField("String", "AGORA_APP_ID", "\"$rawAppId\"")
-
-    val rawTempToken = (System.getenv("AGORA_TEMP_TOKEN")?.takeIf {
-      it.isNotBlank() && it.trim() != "YOUR_AGORA_TEMP_TOKEN"
-    }
-      ?: envProps.getProperty("AGORA_TEMP_TOKEN")?.takeIf {
-        it.isNotBlank() && it.trim() != "YOUR_AGORA_TEMP_TOKEN"
-      }
-      ?: "")
-      .trim()
-      .removeSurrounding("\"")
-      .replace("\\", "\\\\")
-      .replace("\"", "\\\"")
-    buildConfigField("String", "AGORA_TEMP_TOKEN", "\"$rawTempToken\"")
-
-    val rawAppCert = (System.getenv("AGORA_APP_CERTIFICATE")?.takeIf {
-      it.isNotBlank() && it.trim() != "YOUR_AGORA_APP_CERTIFICATE"
-    }
-      ?: envProps.getProperty("AGORA_APP_CERTIFICATE")?.takeIf {
-        it.isNotBlank() && it.trim() != "YOUR_AGORA_APP_CERTIFICATE"
-      }
-      ?: "")
-      .trim()
-      .removeSurrounding("\"")
-      .replace("\\", "\\\\")
-      .replace("\"", "\\\"")
-    buildConfigField("String", "AGORA_APP_CERTIFICATE", "\"$rawAppCert\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -121,9 +76,6 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-  ignoreList.add("AGORA_APP_ID")
-  ignoreList.add("AGORA_TEMP_TOKEN")
-  ignoreList.add("AGORA_APP_CERTIFICATE")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -157,9 +109,7 @@ dependencies {
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
-  // implementation(libs.firebase.storage)
-  implementation(libs.agora.full.sdk)
-  implementation(libs.agora.authentication)
+  implementation(libs.firebase.storage)
 
   // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google
   // Sign-In via Credential Manager:

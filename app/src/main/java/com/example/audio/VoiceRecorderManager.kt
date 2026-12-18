@@ -3,7 +3,6 @@ package com.example.audio
 import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
-import com.example.media.ChatMediaHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,11 +24,6 @@ class VoiceRecorderManager(
     private val context: Context,
     private val scope: CoroutineScope
 ) {
-    companion object {
-        const val MAX_DURATION_MS = ChatMediaHelper.MAX_VOICE_DURATION_MS // 30 seconds
-        private const val MAX_FILE_SIZE_BYTES = 248_000L // Strictly under 250 KB
-    }
-
     private var recorder: MediaRecorder? = null
     private var currentFile: File? = null
     private var startTimeMs: Long = 0L
@@ -44,13 +38,9 @@ class VoiceRecorderManager(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
-    private val _autoCompletedNote = MutableStateFlow<RecordedVoiceNote?>(null)
-    val autoCompletedNote: StateFlow<RecordedVoiceNote?> = _autoCompletedNote.asStateFlow()
-
     fun startRecording(): Boolean {
         if (_isRecording.value) return false
         _error.value = null
-        _autoCompletedNote.value = null
 
         return runCatching {
             val dir = File(context.filesDir, "voice_notes").apply {
@@ -70,22 +60,9 @@ class VoiceRecorderManager(
                 setAudioSource(MediaRecorder.AudioSource.MIC)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioChannels(1)
-                setAudioSamplingRate(ChatMediaHelper.VOICE_SAMPLE_RATE_HZ)
-                setAudioEncodingBitRate(ChatMediaHelper.VOICE_BITRATE_BPS) // 16 kbps AAC
-                setMaxDuration(MAX_DURATION_MS)
-                setMaxFileSize(MAX_FILE_SIZE_BYTES)
+                setAudioEncodingBitRate(128_000)
+                setAudioSamplingRate(44_100)
                 setOutputFile(outFile.absolutePath)
-                setOnInfoListener { _, what, _ ->
-                    if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED ||
-                        what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED
-                    ) {
-                        val completed = finalizeRecordingLocked()
-                        if (completed != null) {
-                            _autoCompletedNote.value = completed
-                        }
-                    }
-                }
                 prepare()
                 start()
             }
@@ -98,16 +75,7 @@ class VoiceRecorderManager(
             timerJob?.cancel()
             timerJob = scope.launch(Dispatchers.Main) {
                 while (isActive && _isRecording.value) {
-                    val elapsed = (System.currentTimeMillis() - startTimeMs)
-                        .coerceAtMost(MAX_DURATION_MS.toLong())
-                    _elapsedMs.value = elapsed
-                    if (elapsed >= MAX_DURATION_MS.toLong()) {
-                        val completed = finalizeRecordingLocked()
-                        if (completed != null) {
-                            _autoCompletedNote.value = completed
-                        }
-                        break
-                    }
+                    _elapsedMs.value = System.currentTimeMillis() - startTimeMs
                     delay(100L)
                 }
             }
@@ -120,29 +88,16 @@ class VoiceRecorderManager(
     }
 
     fun stopRecording(): RecordedVoiceNote? {
-        return finalizeRecordingLocked()
-    }
-
-    fun consumeAutoCompletedNote() {
-        _autoCompletedNote.value = null
-    }
-
-    @Synchronized
-    private fun finalizeRecordingLocked(): RecordedVoiceNote? {
         if (!_isRecording.value) return null
         timerJob?.cancel()
-        timerJob = null
-        val duration = (System.currentTimeMillis() - startTimeMs)
-            .coerceIn(500L, MAX_DURATION_MS.toLong())
+        val duration = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(500L)
         val file = currentFile
-        currentFile = null
 
         runCatching {
             recorder?.stop()
         }
         cleanupRecorder()
         _isRecording.value = false
-        _elapsedMs.value = 0L
 
         return if (file != null && file.exists() && file.length() > 0L) {
             RecordedVoiceNote(filePath = file.absolutePath, durationMs = duration)
@@ -154,14 +109,12 @@ class VoiceRecorderManager(
 
     fun cancelRecording() {
         timerJob?.cancel()
-        timerJob = null
         runCatching { recorder?.stop() }
         cleanupRecorder()
         currentFile?.delete()
         currentFile = null
         _isRecording.value = false
         _elapsedMs.value = 0L
-        _autoCompletedNote.value = null
     }
 
     private fun cleanupRecorder() {

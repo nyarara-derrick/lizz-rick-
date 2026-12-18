@@ -139,8 +139,7 @@ fun OurStoryScreen(
         addedBy: String,
         imageUri: Uri?,
         voiceNotePath: String?,
-        voiceDurationMs: Long,
-        milestoneDateMillis: Long
+        voiceDurationMs: Long
     ) -> Unit,
     onDeleteMilestone: (Int) -> Unit,
     contentPadding: PaddingValues,
@@ -230,18 +229,8 @@ fun OurStoryScreen(
             onStopVoiceRecording = onStopVoiceRecording,
             onCancelVoiceRecording = onCancelVoiceRecording,
             onToggleVoicePlayback = onToggleVoicePlayback,
-            onSave = { title, dateLabel, note, category, addedBy, uri, voicePath, voiceDuration, milestoneDateMillis ->
-                onAddMilestone(
-                    title,
-                    dateLabel,
-                    note,
-                    category,
-                    addedBy,
-                    uri,
-                    voicePath,
-                    voiceDuration,
-                    milestoneDateMillis
-                )
+            onSave = { title, dateLabel, note, category, addedBy, uri, voicePath, voiceDuration ->
+                onAddMilestone(title, dateLabel, note, category, addedBy, uri, voicePath, voiceDuration)
                 showAddSheet = false
             },
             onDismiss = {
@@ -619,8 +608,7 @@ private fun AddMajorMomentBottomSheet(
         addedBy: String,
         imageUri: Uri?,
         voiceNotePath: String?,
-        voiceDurationMs: Long,
-        milestoneDateMillis: Long
+        voiceDurationMs: Long
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -628,8 +616,7 @@ private fun AddMajorMomentBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var title by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(MilestoneCategories.first()) }
-    var selectedDateMillis by remember { mutableLongStateOf(TimeUtils.startOfDayMillis(System.currentTimeMillis())) }
-    var dateLabel by remember { mutableStateOf(TimeUtils.formatDateOnly(selectedDateMillis)) }
+    var dateLabel by remember { mutableStateOf(TimeUtils.formatDateOnly(System.currentTimeMillis())) }
     var addedBy by remember { mutableStateOf("Rick") }
     var storyNote by remember { mutableStateOf("") }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
@@ -971,7 +958,6 @@ private fun AddMajorMomentBottomSheet(
 
             Button(
                 onClick = {
-                    val resolvedMillis = TimeUtils.parseDateMillis(dateLabel) ?: selectedDateMillis
                     onSave(
                         title,
                         dateLabel,
@@ -980,8 +966,7 @@ private fun AddMajorMomentBottomSheet(
                         addedBy,
                         selectedImageUri,
                         recordedVoicePath,
-                        recordedVoiceDurationMs,
-                        resolvedMillis
+                        recordedVoiceDurationMs
                     )
                 },
                 enabled = title.isNotBlank() && storyNote.isNotBlank() && !isRecordingVoice,
@@ -1001,7 +986,7 @@ private fun AddMajorMomentBottomSheet(
     }
 
     if (showDatePicker) {
-        val pickerState = rememberDatePickerState(initialSelectedDateMillis = selectedDateMillis)
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = System.currentTimeMillis())
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
@@ -1015,12 +1000,7 @@ private fun AddMajorMomentBottomSheet(
                                 set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
                                 set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
                                 set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
-                                set(Calendar.HOUR_OF_DAY, 12)
-                                set(Calendar.MINUTE, 0)
-                                set(Calendar.SECOND, 0)
-                                set(Calendar.MILLISECOND, 0)
                             }
-                            selectedDateMillis = localCal.timeInMillis
                             dateLabel = TimeUtils.formatDateOnly(localCal.timeInMillis)
                         }
                         showDatePicker = false
