@@ -272,7 +272,7 @@ class ThemeAndRedesignTest {
                     onStopVoiceRecording = { null },
                     onCancelVoiceRecording = {},
                     onToggleVoicePlayback = { _, _ -> },
-                    onAddMilestone = { _, _, _, _, _, _, _, _, _ -> },
+                    onAddMilestone = { _, _, _, _, _, _, _, _ -> },
                     onDeleteMilestone = {},
                     contentPadding = PaddingValues(0.dp)
                 )
