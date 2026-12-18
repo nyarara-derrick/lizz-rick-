@@ -3,15 +3,21 @@ package com.example.data
 import android.content.Context
 import android.net.Uri
 import com.example.data.local.AlbumPhotoEntity
+import com.example.data.local.ChatMessageEntity
 import com.example.data.local.CountdownEntity
 import com.example.data.local.EnvelopeEntity
 import com.example.data.local.LoveNoteEntity
 import com.example.data.local.ReunionPreferences
 import com.example.data.local.SeedData
 import com.example.data.local.StoryMilestoneEntity
+import com.example.data.local.TruthOrDarePromptEntity
 import com.example.data.local.UsDao
+import com.example.data.remote.CallSessionState
 import com.example.data.remote.FirebaseSyncManager
 import com.example.data.remote.SyncStatusUi
+import com.example.data.remote.TruthOrDareActiveState
+import com.example.media.ChatMediaHelper
+import com.example.ui.TimeUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -39,10 +45,18 @@ class UsRepository(
     val milestones: Flow<List<StoryMilestoneEntity>> = dao.observeMilestones()
     val countdowns: Flow<List<CountdownEntity>> = dao.observeCountdowns()
     val albumPhotos: Flow<List<AlbumPhotoEntity>> = dao.observeAlbumPhotos()
+    val chatMessages: Flow<List<ChatMessageEntity>> = dao.observeChatMessages()
+    val truthOrDarePrompts: Flow<List<TruthOrDarePromptEntity>> = dao.observeTruthOrDarePrompts()
 
     val backgroundMusicPath: Flow<String?> = preferences.backgroundMusicPath
     val selectedAppIconKey: Flow<String> = preferences.selectedAppIconKey
+    val chatThemeId: Flow<String> = preferences.chatThemeId
+    val activeSender: Flow<String> = preferences.activeSender
     val syncStatus: StateFlow<SyncStatusUi> = syncManager.syncStatus
+    val syncErrorBanner: StateFlow<String?> = syncManager.syncErrorBanner
+    val callSessionState: StateFlow<CallSessionState> = syncManager.callSessionState
+    val truthOrDareActiveState: StateFlow<TruthOrDareActiveState> = syncManager.truthOrDareActiveState
+    val chatMediaError: StateFlow<String?> = syncManager.chatMediaError
 
     suspend fun ensureSeeded() = withContext(Dispatchers.IO) {
         seedMutex.withLock {
@@ -54,9 +68,25 @@ class UsRepository(
             }
             if (dao.getMilestoneCount() == 0) {
                 dao.insertMilestones(SeedData.initialMilestones)
+            } else {
+                // Ensure seeded milestones carry identical deterministic timestamps on all phones
+                dao.getAllMilestonesSync().forEach { milestone ->
+                    val seedDate = SeedData.seedMilestoneDateMillis(milestone.remoteId)
+                    if (seedDate != null && milestone.milestoneDateMillis != seedDate) {
+                        dao.updateMilestone(
+                            milestone.copy(
+                                milestoneDateMillis = seedDate,
+                                createdAt = seedDate
+                            )
+                        )
+                    }
+                }
             }
             if (dao.getCountdownCount() == 0) {
                 dao.insertCountdowns(SeedData.initialCountdowns)
+            }
+            if (dao.getTruthOrDareCount() == 0) {
+                dao.insertTruthOrDarePrompts(SeedData.initialTruthOrDarePrompts)
             }
         }
         syncManager.startSync()
@@ -177,19 +207,21 @@ class UsRepository(
     }
 
     suspend fun markEnvelopeOpened(id: Int) {
-        val existing = dao.getEnvelopeById(id)
-        if (existing != null && existing.remoteId.isBlank()) {
-            dao.updateEnvelope(
-                existing.copy(
-                    remoteId = "env_${existing.id}",
-                    isOpened = true,
-                    updatedAt = System.currentTimeMillis(),
-                    pendingSync = true
-                )
-            )
-        } else {
-            dao.markEnvelopeOpened(id)
+        val existing = dao.getEnvelopeById(id) ?: return
+        if (existing.isOpened && existing.openedAt != null) {
+            return
         }
+        val now = System.currentTimeMillis()
+        val rId = existing.remoteId.ifBlank { "env_${existing.id}" }
+        dao.updateEnvelope(
+            existing.copy(
+                remoteId = rId,
+                isOpened = true,
+                openedAt = existing.openedAt ?: now,
+                updatedAt = now,
+                pendingSync = true
+            )
+        )
         syncNow()
     }
 
@@ -202,7 +234,8 @@ class UsRepository(
         addedBy: String,
         pickedImageUri: Uri?,
         voiceNotePath: String?,
-        voiceDurationMs: Long
+        voiceDurationMs: Long,
+        milestoneDateMillis: Long? = null
     ) {
         val cleanTitle = title.trim()
         val cleanDate = dateLabel.trim()
@@ -210,6 +243,9 @@ class UsRepository(
         if (cleanTitle.isEmpty() || cleanNote.isEmpty()) return
 
         val now = System.currentTimeMillis()
+        val resolvedDateMillis = milestoneDateMillis
+            ?: TimeUtils.parseDateMillis(cleanDate)
+            ?: TimeUtils.startOfDayMillis(now)
         val persistedImagePath = pickedImageUri?.let { copyUriToInternalStorage(it, "memories", "memory", ".jpg") }
         dao.insertMilestone(
             StoryMilestoneEntity(
@@ -223,6 +259,7 @@ class UsRepository(
                 voiceNotePath = voiceNotePath,
                 voiceDurationMs = voiceDurationMs,
                 isDefault = false,
+                milestoneDateMillis = resolvedDateMillis,
                 createdAt = now,
                 updatedAt = now,
                 isDeleted = false,
@@ -330,6 +367,183 @@ class UsRepository(
 
     suspend fun updateSelectedAppIconKey(iconKey: String) {
         preferences.updateSelectedAppIconKey(iconKey)
+    }
+
+    // Private Couple DMs, Themes & Calls
+    suspend fun setActiveSender(sender: String) {
+        val normalized = if (sender == "Lizz") "Lizz" else "Rick"
+        preferences.updateActiveSender(normalized)
+    }
+
+    suspend fun selectChatTheme(themeId: String) {
+        preferences.updateChatThemeId(themeId)
+        syncManager.pushChatTheme(themeId)
+    }
+
+    suspend fun sendTextMessage(sender: String, text: String) {
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) return
+        val now = System.currentTimeMillis()
+        dao.insertChatMessage(
+            ChatMessageEntity(
+                remoteId = "msg_${UUID.randomUUID()}",
+                sender = if (sender == "Lizz") "Lizz" else "Rick",
+                text = cleanText,
+                mediaType = "text",
+                timestamp = now,
+                isDeleted = false,
+                pendingSync = true
+            )
+        )
+        syncNow()
+    }
+
+    suspend fun sendImageMessage(sender: String, uri: Uri, caption: String = "") {
+        syncManager.clearChatMediaError()
+        val compressedResult = ChatMediaHelper.compressUriToJpegBase64(
+            context = context,
+            uri = uri,
+            subfolder = "chat_photos",
+            prefix = "chat"
+        )
+        val payload = compressedResult.getOrElse { ex ->
+            syncManager.reportChatMediaError(
+                ex.localizedMessage ?: "Couldn't compress photo under 250 KB."
+            )
+            return
+        }
+        val now = System.currentTimeMillis()
+        dao.insertChatMessage(
+            ChatMessageEntity(
+                remoteId = "msg_${UUID.randomUUID()}",
+                sender = if (sender == "Lizz") "Lizz" else "Rick",
+                text = caption.trim(),
+                mediaData = payload.base64Data,
+                localMediaPath = payload.localPathOrUri,
+                mediaType = "image",
+                timestamp = now,
+                isDeleted = false,
+                pendingSync = true
+            )
+        )
+        syncNow()
+    }
+
+    suspend fun sendVoiceMessage(sender: String, voiceNotePath: String, durationMs: Long) {
+        if (voiceNotePath.isBlank()) return
+        syncManager.clearChatMediaError()
+        val encodedResult = withContext(Dispatchers.IO) {
+            ChatMediaHelper.encodeAudioFileToBase64(voiceNotePath)
+        }
+        val base64Audio = encodedResult.getOrElse { ex ->
+            syncManager.reportChatMediaError(
+                ex.localizedMessage ?: "Voice note is too large (must be under 250 KB)."
+            )
+            return
+        }
+        val now = System.currentTimeMillis()
+        dao.insertChatMessage(
+            ChatMessageEntity(
+                remoteId = "msg_${UUID.randomUUID()}",
+                sender = if (sender == "Lizz") "Lizz" else "Rick",
+                text = "",
+                mediaData = base64Audio,
+                localMediaPath = voiceNotePath,
+                mediaType = "audio",
+                voiceDurationMs = durationMs.coerceAtMost(ChatMediaHelper.MAX_VOICE_DURATION_MS.toLong()),
+                timestamp = now,
+                isDeleted = false,
+                pendingSync = true
+            )
+        )
+        syncNow()
+    }
+
+    fun clearChatMediaError() {
+        syncManager.clearChatMediaError()
+    }
+
+    fun clearSyncError() {
+        syncManager.clearSyncError()
+    }
+
+    suspend fun updateCallState(state: CallSessionState) {
+        syncManager.pushCallState(state)
+    }
+
+    // Shared Truth or Dare Game
+    suspend fun pickTruthOrDare(type: String, pickedBy: String, currentDeck: List<TruthOrDarePromptEntity>) {
+        val normalizedType = if (type.lowercase() == TruthOrDareActiveState.TYPE_DARE) {
+            TruthOrDareActiveState.TYPE_DARE
+        } else {
+            TruthOrDareActiveState.TYPE_TRUTH
+        }
+        val pool = currentDeck.filter { !it.isDeleted && it.type.lowercase() == normalizedType }
+        val fallbackPool = pool.ifEmpty {
+            SeedData.initialTruthOrDarePrompts.filter { it.type == normalizedType }
+        }
+        if (fallbackPool.isEmpty()) return
+
+        val currentActiveId = syncManager.truthOrDareActiveState.value.activePromptId
+        val candidates = fallbackPool.filter { it.remoteId != currentActiveId }.ifEmpty { fallbackPool }
+        val chosen = candidates.random()
+        val now = System.currentTimeMillis()
+        val nextState = TruthOrDareActiveState(
+            activePromptId = chosen.remoteId.ifBlank { "tod_${chosen.id}" },
+            activeType = normalizedType,
+            activePromptText = chosen.prompt,
+            activeAddedBy = chosen.addedBy,
+            pickedBy = if (pickedBy == "Lizz") "Lizz" else "Rick",
+            roundCount = syncManager.truthOrDareActiveState.value.roundCount + 1L,
+            updatedAt = now
+        )
+        syncManager.pushTruthOrDareActiveState(nextState)
+    }
+
+    suspend fun selectSpecificTruthOrDare(prompt: TruthOrDarePromptEntity, pickedBy: String) {
+        val now = System.currentTimeMillis()
+        val nextState = TruthOrDareActiveState(
+            activePromptId = prompt.remoteId.ifBlank { "tod_${prompt.id}" },
+            activeType = prompt.type,
+            activePromptText = prompt.prompt,
+            activeAddedBy = prompt.addedBy,
+            pickedBy = if (pickedBy == "Lizz") "Lizz" else "Rick",
+            roundCount = syncManager.truthOrDareActiveState.value.roundCount + 1L,
+            updatedAt = now
+        )
+        syncManager.pushTruthOrDareActiveState(nextState)
+    }
+
+    suspend fun addCustomTruthOrDare(type: String, prompt: String, addedBy: String) {
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isEmpty()) return
+        val normalizedType = if (type.lowercase() == TruthOrDareActiveState.TYPE_DARE) {
+            TruthOrDareActiveState.TYPE_DARE
+        } else {
+            TruthOrDareActiveState.TYPE_TRUTH
+        }
+        val normalizedAddedBy = if (addedBy == "Lizz") "Lizz" else "Rick"
+        val now = System.currentTimeMillis()
+        val rId = "tod_custom_${UUID.randomUUID()}"
+        dao.insertTruthOrDarePrompt(
+            TruthOrDarePromptEntity(
+                remoteId = rId,
+                type = normalizedType,
+                prompt = cleanPrompt,
+                addedBy = normalizedAddedBy,
+                isDefault = false,
+                createdAt = now,
+                updatedAt = now,
+                isDeleted = false,
+                pendingSync = true
+            )
+        )
+        syncNow()
+    }
+
+    suspend fun deleteTruthOrDarePrompt(id: Int) {
+        dao.softDeleteTruthOrDareById(id)
+        syncNow()
     }
 
     // Vault Migration ZIP
