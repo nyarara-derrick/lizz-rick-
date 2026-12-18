@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
@@ -11,10 +12,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +37,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,13 +46,19 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -57,10 +69,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,11 +87,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -85,6 +105,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.audio.RecordedVoiceNote
 import com.example.audio.VoicePlaybackState
@@ -92,16 +113,21 @@ import com.example.data.local.ChatMessageEntity
 import com.example.media.ChatMediaHelper
 import com.example.ui.TimeUtils
 import com.example.ui.components.ButterflyMark
+import com.example.ui.components.CatEmblem
+import com.example.ui.components.ChatVideoPlayerCard
 import com.example.ui.components.FloatingButterfliesOverlay
+import com.example.ui.components.FullscreenVideoPlayerDialog
+import com.example.ui.components.SenderAvatar
+import com.example.ui.components.ThemeSwitcherPill
 import com.example.ui.theme.ChatThemePalette
 import com.example.ui.theme.ChatThemes
-import com.example.ui.theme.CrispWhiteText
 import com.example.ui.theme.ErrorBlush
-import com.example.ui.theme.RoyalAmethystSurface
-import com.example.ui.theme.SoftLilacText
+import com.example.ui.theme.LocalUsAppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
+import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,12 +139,17 @@ fun ChatScreen(
     isRecordingVoice: Boolean,
     recordingElapsedMs: Long,
     autoCompletedVoiceNote: RecordedVoiceNote? = null,
+    isCompressingVideo: Boolean = false,
     chatMediaError: String?,
     onSelectSender: (String) -> Unit,
     onSelectTheme: (String) -> Unit,
+    onOpenAppThemePicker: () -> Unit = {},
     onSendText: (String) -> Unit,
     onSendImage: (Uri, String) -> Unit,
     onSendVoice: (String, Long) -> Unit,
+    onSendVideo: (Uri, String) -> Unit = { _, _ -> },
+    onToggleMessageLike: (Int) -> Unit = {},
+    onDeleteMessage: (Int) -> Unit = {},
     onStartVoiceRecording: () -> Boolean,
     onStopVoiceRecording: () -> RecordedVoiceNote?,
     onCancelVoiceRecording: () -> Unit,
@@ -131,6 +162,7 @@ fun ChatScreen(
     contentPadding: PaddingValues
 ) {
     val context = LocalContext.current
+    val appTheme = LocalUsAppTheme.current
     val theme = remember(chatThemeId) { ChatThemes.byId(chatThemeId) }
 
     val bgTop by animateColorAsState(theme.backgroundTop, tween(450), label = "chat_bg_top")
@@ -140,20 +172,22 @@ fun ChatScreen(
 
     var draftText by remember { mutableStateOf("") }
     var showThemeSheet by remember { mutableStateOf(false) }
+    var showEmojiStrip by remember { mutableStateOf(false) }
+    var showVideoSourceDialog by remember { mutableStateOf(false) }
     var previewImageModel by remember { mutableStateOf<Any?>(null) }
+    var previewVideoPath by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteMessage by remember { mutableStateOf<ChatMessageEntity?>(null) }
+    var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
     var permissionNotice by remember { mutableStateOf<String?>(null) }
-    var pendingVideoCall by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
 
-    // Auto-scroll to newest message
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
 
-    // Automatically send voice note if it reaches the 30-second / 250 KB cap
     LaunchedEffect(autoCompletedVoiceNote) {
         autoCompletedVoiceNote?.let { completed ->
             onSendVoice(completed.filePath, completed.durationMs)
@@ -167,6 +201,39 @@ fun ChatScreen(
         if (uri != null) {
             onSendImage(uri, draftText)
             draftText = ""
+        }
+    }
+
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onSendVideo(uri, draftText)
+            draftText = ""
+        }
+    }
+
+    val captureVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CaptureVideo()
+    ) { saved ->
+        val capturedUri = pendingCaptureUri
+        pendingCaptureUri = null
+        if (saved && capturedUri != null) {
+            onSendVideo(capturedUri, draftText)
+            draftText = ""
+        }
+    }
+
+    val cameraVideoPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            permissionNotice = null
+            val uri = createCaptureVideoUri(context)
+            pendingCaptureUri = uri
+            captureVideoLauncher.launch(uri)
+        } else {
+            permissionNotice = "Camera permission is needed to record a video clip."
         }
     }
 
@@ -201,10 +268,8 @@ fun ChatScreen(
         val camGranted = results[Manifest.permission.CAMERA] == true
         if (micGranted && camGranted) {
             permissionNotice = null
-            pendingVideoCall = false
             onStartCall(true)
         } else {
-            pendingVideoCall = false
             permissionNotice = "Microphone and Camera permissions are needed for video calls."
         }
     }
@@ -251,7 +316,6 @@ fun ChatScreen(
             if (hasMic && hasCam) {
                 onStartCall(true)
             } else {
-                pendingVideoCall = true
                 videoCallPermissionLauncher.launch(
                     arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
                 )
@@ -279,11 +343,11 @@ fun ChatScreen(
                 .widthIn(max = 680.dp)
                 .align(Alignment.Center)
         ) {
-            // Top Private DM Header with Theme Picker & Audio/Video Call Actions
+            // Top Obsidian Private DM Header with Synced Chat Theme Picker & Call Actions
             Surface(
-                color = headerBg.copy(alpha = 0.94f),
+                color = headerBg.copy(alpha = 0.96f),
                 shadowElevation = 6.dp,
-                border = BorderStroke(1.dp, theme.cardBorder.copy(alpha = 0.32f))
+                border = BorderStroke(1.dp, appTheme.outline)
             ) {
                 Row(
                     modifier = Modifier
@@ -291,24 +355,19 @@ fun ChatScreen(
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ButterflyMark(
-                        modifier = Modifier.size(30.dp),
-                        animated = true,
-                        wingColor = accent,
-                        highlightColor = theme.highlightColor
-                    )
+                    SenderAvatar(sender = if (activeSender == "Rick") "Lizz" else "Rick", size = 34.dp, animated = true)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Rick & Lizz • Private DMs",
                             style = MaterialTheme.typography.titleMedium,
-                            color = CrispWhiteText,
+                            color = appTheme.textPrimary,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Theme: ${theme.displayName}",
+                            text = "Chat Mood: ${theme.displayName}",
                             style = MaterialTheme.typography.bodySmall,
                             color = theme.highlightColor,
                             maxLines = 1,
@@ -336,7 +395,7 @@ fun ChatScreen(
                         Icon(
                             imageVector = Icons.Filled.Call,
                             contentDescription = "Start audio call",
-                            tint = CrispWhiteText
+                            tint = appTheme.textPrimary
                         )
                     }
                     IconButton(
@@ -354,7 +413,7 @@ fun ChatScreen(
                 }
             }
 
-            // Clean error notice banner for upload, playback, or permission failures
+            // Error notice banner
             val activeError = permissionNotice ?: chatMediaError ?: voicePlaybackState.errorMessage
             AnimatedVisibility(visible = activeError != null) {
                 activeError?.let { errorMsg ->
@@ -380,7 +439,7 @@ fun ChatScreen(
                             Text(
                                 text = errorMsg,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = CrispWhiteText,
+                                color = appTheme.textPrimary,
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(
@@ -389,12 +448,12 @@ fun ChatScreen(
                                     onClearChatMediaError()
                                     onClearVoicePlaybackError()
                                 },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,
                                     contentDescription = "Dismiss error",
-                                    tint = CrispWhiteText,
+                                    tint = appTheme.textPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -413,8 +472,8 @@ fun ChatScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = theme.cardSurface.copy(alpha = 0.9f)),
-                        border = BorderStroke(1.dp, theme.cardBorder.copy(alpha = 0.45f)),
+                        colors = CardDefaults.cardColors(containerColor = appTheme.surface.copy(alpha = 0.94f)),
+                        border = BorderStroke(1.dp, appTheme.outline),
                         shape = RoundedCornerShape(24.dp)
                     ) {
                         Column(
@@ -431,29 +490,27 @@ fun ChatScreen(
                             Text(
                                 text = "Rick & Lizz's Private Space",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = CrispWhiteText,
+                                color = appTheme.textPrimary,
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                text = "Send sweet texts, cute photos, voice notes, or tap the phone/video icons above anytime.",
+                                text = "Send sweet texts, cute photos, video clips, voice notes, or double-tap any message to like it.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = SoftLilacText,
+                                color = appTheme.textSecondary,
                                 textAlign = TextAlign.Center
                             )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf("Miss you 💜", "Hey gorgeous 🦋").forEach { quick ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("Miss you", "Thinking of you").forEach { quick ->
                                     Surface(
                                         shape = RoundedCornerShape(999.dp),
-                                        color = theme.myBubbleStart.copy(alpha = 0.35f),
+                                        color = appTheme.container,
                                         border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
                                         modifier = Modifier.clickable { onSendText(quick) }
                                     ) {
                                         Text(
                                             text = quick,
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = CrispWhiteText,
+                                            color = appTheme.textPrimary,
                                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                         )
                                     }
@@ -478,18 +535,52 @@ fun ChatScreen(
                             theme = theme,
                             voicePlaybackState = voicePlaybackState,
                             onImageClick = { previewImageModel = it },
+                            onVideoFullscreenClick = { previewVideoPath = it },
                             onToggleVoicePlayback = onToggleVoicePlayback,
-                            onToggleChatVoicePlayback = onToggleChatVoicePlayback
+                            onToggleChatVoicePlayback = onToggleChatVoicePlayback,
+                            onToggleLike = { onToggleMessageLike(message.id) },
+                            onRequestDelete = { pendingDeleteMessage = message }
                         )
                     }
                 }
             }
 
-            // Bottom Composer Card: Sender Selector ("Rick" or "Lizz") + Media + Text Input
+            AnimatedVisibility(visible = isCompressingVideo) {
+                Surface(
+                    color = appTheme.surface.copy(alpha = 0.96f),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("chat_video_compressing_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Compressing & trimming video to fit under 500 KB...",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = appTheme.textPrimary
+                        )
+                        LinearProgressIndicator(
+                            color = theme.highlightColor,
+                            trackColor = theme.partnerBubble,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                        )
+                    }
+                }
+            }
+
+            // Bottom Composer Card + Theme Switcher Pill
             Surface(
-                color = headerBg.copy(alpha = 0.96f),
+                color = headerBg.copy(alpha = 0.98f),
                 tonalElevation = 8.dp,
-                border = BorderStroke(1.dp, theme.cardBorder.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, appTheme.outline),
                 shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
             ) {
                 Column(
@@ -498,7 +589,7 @@ fun ChatScreen(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Sender Selector right above the message composer
+                    // Sender toggle pills with stylized CatEmblem (Rick) & ButterflyMark (Lizz)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -507,7 +598,7 @@ fun ChatScreen(
                         Text(
                             text = "Sending as:",
                             style = MaterialTheme.typography.labelMedium,
-                            color = SoftLilacText
+                            color = appTheme.textSecondary
                         )
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -515,14 +606,14 @@ fun ChatScreen(
                         ) {
                             listOf("Rick", "Lizz").forEach { name ->
                                 val isSelected = activeSender == name
-                                val chipBg = if (isSelected) accent else theme.cardSurface
-                                val chipText = if (isSelected) Color(0xFF140924) else SoftLilacText
+                                val chipBg = if (isSelected) accent else appTheme.surfaceHigh
+                                val chipText = if (isSelected) Color(0xFF0E0D12) else appTheme.textSecondary
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
                                     color = chipBg,
                                     border = BorderStroke(
                                         width = 1.dp,
-                                        color = if (isSelected) theme.highlightColor else theme.cardBorder.copy(alpha = 0.4f)
+                                        color = if (isSelected) theme.highlightColor else appTheme.outline
                                     ),
                                     modifier = Modifier
                                         .heightIn(min = 36.dp)
@@ -530,12 +621,60 @@ fun ChatScreen(
                                         .clickable { onSelectSender(name) }
                                         .testTag("sender_toggle_${name.lowercase(Locale.US)}")
                                 ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (name == "Rick") {
+                                            CatEmblem(
+                                                modifier = Modifier.size(16.dp),
+                                                coatColor = if (isSelected) Color(0xFF0E0D12) else appTheme.secondary,
+                                                highlightColor = if (isSelected) appTheme.primary else appTheme.highlight
+                                            )
+                                        } else {
+                                            ButterflyMark(
+                                                modifier = Modifier.size(16.dp),
+                                                animated = false,
+                                                wingColor = if (isSelected) Color(0xFF0E0D12) else appTheme.primary,
+                                                highlightColor = if (isSelected) appTheme.primary else appTheme.highlight
+                                            )
+                                        }
+                                        Text(
+                                            text = name,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = chipText
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showEmojiStrip) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("💜", "🦋", "🐱", "✨", "🫶", "🥰", "😘", "🌙").forEach { emoji ->
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = appTheme.surfaceHigh,
+                                    border = BorderStroke(1.dp, appTheme.outline),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable {
+                                            draftText += emoji
+                                        }
+                                ) {
                                     Text(
-                                        text = if (name == "Rick") "💜 Rick" else "🦋 Lizz",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = chipText,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                        text = emoji,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                     )
                                 }
                             }
@@ -543,10 +682,9 @@ fun ChatScreen(
                     }
 
                     if (isRecordingVoice) {
-                        // Active Voice Recording Strip
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = theme.cardSurface,
+                            color = appTheme.surfaceHigh,
                             border = BorderStroke(1.dp, ErrorBlush.copy(alpha = 0.7f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -566,7 +704,7 @@ fun ChatScreen(
                                 Text(
                                     text = "Recording voice note • ${formatDurationMs(recordingElapsedMs)} / 0:30",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = CrispWhiteText,
+                                    color = appTheme.textPrimary,
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
@@ -596,11 +734,10 @@ fun ChatScreen(
                             }
                         }
                     } else {
-                        // Standard Text + Photo + Voice Composer
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             IconButton(
                                 onClick = {
@@ -609,7 +746,7 @@ fun ChatScreen(
                                     )
                                 },
                                 modifier = Modifier
-                                    .size(48.dp)
+                                    .minimumInteractiveComponentSize()
                                     .testTag("chat_attach_photo_button")
                             ) {
                                 Icon(
@@ -620,9 +757,23 @@ fun ChatScreen(
                             }
 
                             IconButton(
+                                onClick = { showVideoSourceDialog = true },
+                                enabled = !isCompressingVideo,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("chat_attach_video_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.VideoLibrary,
+                                    contentDescription = "Attach or record video",
+                                    tint = theme.highlightColor
+                                )
+                            }
+
+                            IconButton(
                                 onClick = { handleRecordButtonTap() },
                                 modifier = Modifier
-                                    .size(48.dp)
+                                    .minimumInteractiveComponentSize()
                                     .testTag("chat_record_voice_button")
                             ) {
                                 Icon(
@@ -632,25 +783,38 @@ fun ChatScreen(
                                 )
                             }
 
+                            IconButton(
+                                onClick = { showEmojiStrip = !showEmojiStrip },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("chat_emoji_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Mood,
+                                    contentDescription = "Quick emojis",
+                                    tint = if (showEmojiStrip) theme.highlightColor else appTheme.textSecondary
+                                )
+                            }
+
                             OutlinedTextField(
                                 value = draftText,
                                 onValueChange = { draftText = it },
                                 placeholder = {
                                     Text(
                                         text = "Message as $activeSender...",
-                                        color = SoftLilacText.copy(alpha = 0.65f)
+                                        color = appTheme.textSecondary.copy(alpha = 0.65f)
                                     )
                                 },
                                 singleLine = false,
                                 maxLines = 4,
                                 shape = RoundedCornerShape(22.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = CrispWhiteText,
-                                    unfocusedTextColor = CrispWhiteText,
-                                    focusedContainerColor = theme.cardSurface.copy(alpha = 0.85f),
-                                    unfocusedContainerColor = theme.cardSurface.copy(alpha = 0.72f),
+                                    focusedTextColor = appTheme.textPrimary,
+                                    unfocusedTextColor = appTheme.textPrimary,
+                                    focusedContainerColor = appTheme.surfaceHigh,
+                                    unfocusedContainerColor = appTheme.surface,
                                     focusedBorderColor = accent,
-                                    unfocusedBorderColor = theme.cardBorder.copy(alpha = 0.45f),
+                                    unfocusedBorderColor = appTheme.outline,
                                     cursorColor = theme.highlightColor
                                 ),
                                 modifier = Modifier
@@ -672,31 +836,42 @@ fun ChatScreen(
                                     .size(48.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (canSend) accent else theme.cardSurface.copy(alpha = 0.6f)
+                                        if (canSend) accent else appTheme.surfaceHigh
                                     )
                                     .testTag("chat_send_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Send,
                                     contentDescription = "Send message",
-                                    tint = if (canSend) Color(0xFF140924) else SoftLilacText.copy(alpha = 0.45f)
+                                    tint = if (canSend) Color(0xFF0E0D12) else appTheme.textSecondary.copy(alpha = 0.45f)
                                 )
                             }
                         }
+                    }
+
+                    // Theme switcher pill above bottom bar
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ThemeSwitcherPill(
+                            activeTheme = appTheme,
+                            onClick = onOpenAppThemePicker
+                        )
                     }
                 }
             }
         }
     }
 
-    // Theme Picker ModalBottomSheet (Synced via Firestore)
+    // Synced Chat Theme Picker ModalBottomSheet
     if (showThemeSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showThemeSheet = false },
             sheetState = sheetState,
-            containerColor = RoyalAmethystSurface,
-            contentColor = CrispWhiteText
+            containerColor = appTheme.surface,
+            contentColor = appTheme.textPrimary
         ) {
             Column(
                 modifier = Modifier
@@ -706,18 +881,23 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ButterflyMark(modifier = Modifier.size(26.dp), animated = true)
+                    ButterflyMark(
+                        modifier = Modifier.size(26.dp),
+                        animated = true,
+                        wingColor = appTheme.primary,
+                        highlightColor = appTheme.highlight
+                    )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Synced Chat Themes",
                         style = MaterialTheme.typography.titleLarge,
-                        color = CrispWhiteText
+                        color = appTheme.textPrimary
                     )
                 }
                 Text(
                     text = "Pick a mood for your DMs — it syncs live on both Rick's and Lizz's phones.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = SoftLilacText
+                    color = appTheme.textSecondary
                 )
 
                 ChatThemes.all.forEach { option ->
@@ -727,9 +907,7 @@ fun ChatScreen(
                             onSelectTheme(option.id)
                             showThemeSheet = false
                         },
-                        colors = CardDefaults.cardColors(
-                            containerColor = option.cardSurface
-                        ),
+                        colors = CardDefaults.cardColors(containerColor = option.cardSurface),
                         border = BorderStroke(
                             width = if (selected) 2.dp else 1.dp,
                             color = if (selected) option.highlightColor else option.cardBorder.copy(alpha = 0.5f)
@@ -761,13 +939,13 @@ fun ChatScreen(
                                 Text(
                                     text = option.displayName,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = CrispWhiteText,
+                                    color = appTheme.textPrimary,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
                                     text = option.subtitle,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = SoftLilacText
+                                    color = appTheme.textSecondary
                                 )
                             }
                             if (selected) {
@@ -777,6 +955,152 @@ fun ChatScreen(
                                     tint = option.highlightColor
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Video source chooser (Gallery or Camera)
+    if (showVideoSourceDialog) {
+        Dialog(
+            onDismissRequest = { showVideoSourceDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = appTheme.surface,
+                border = BorderStroke(1.dp, appTheme.outline),
+                tonalElevation = 8.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 420.dp)
+                    .testTag("chat_video_source_dialog")
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Send a Video Clip",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = appTheme.textPrimary
+                    )
+                    Text(
+                        text = "Short clips are compressed client-side under 500 KB so they sync cleanly between both phones.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = appTheme.textSecondary
+                    )
+                    Button(
+                        onClick = {
+                            showVideoSourceDialog = false
+                            videoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = theme.accentColor,
+                            contentColor = Color(0xFF0E0D12)
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("chat_pick_video_gallery_button")
+                    ) {
+                        Icon(Icons.Filled.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Choose Video from Gallery")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showVideoSourceDialog = false
+                            val hasCam = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasCam) {
+                                val uri = createCaptureVideoUri(context)
+                                pendingCaptureUri = uri
+                                captureVideoLauncher.launch(uri)
+                            } else {
+                                cameraVideoPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        },
+                        border = BorderStroke(1.dp, theme.highlightColor.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("chat_capture_video_camera_button")
+                    ) {
+                        Icon(Icons.Filled.Videocam, contentDescription = null, tint = theme.highlightColor, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Record Video Clip", color = theme.highlightColor)
+                    }
+                    TextButton(
+                        onClick = { showVideoSourceDialog = false },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text("Cancel", color = appTheme.textSecondary)
+                    }
+                }
+            }
+        }
+    }
+
+    // Individual Message Delete Confirmation Dialog
+    pendingDeleteMessage?.let { target ->
+        Dialog(
+            onDismissRequest = { pendingDeleteMessage = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = appTheme.surface,
+                border = BorderStroke(1.dp, ErrorBlush.copy(alpha = 0.45f)),
+                tonalElevation = 8.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 400.dp)
+                    .testTag("chat_delete_dialog")
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Delete this message?",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = appTheme.textPrimary
+                    )
+                    Text(
+                        text = "Only this message will be removed from your chat on both devices.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = appTheme.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                    ) {
+                        TextButton(onClick = { pendingDeleteMessage = null }) {
+                            Text("Cancel", color = appTheme.textSecondary)
+                        }
+                        Button(
+                            onClick = {
+                                onDeleteMessage(target.id)
+                                pendingDeleteMessage = null
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ErrorBlush,
+                                contentColor = Color(0xFF0E0D12)
+                            ),
+                            modifier = Modifier.testTag("chat_delete_confirm_button")
+                        ) {
+                            Text("Delete")
                         }
                     }
                 }
@@ -828,14 +1152,22 @@ fun ChatScreen(
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Close photo preview",
-                        tint = CrispWhiteText
+                        tint = Color.White
                     )
                 }
             }
         }
     }
+
+    previewVideoPath?.let { path ->
+        FullscreenVideoPlayerDialog(
+            videoPath = path,
+            onDismiss = { previewVideoPath = null }
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatMessageBubble(
     message: ChatMessageEntity,
@@ -843,10 +1175,15 @@ private fun ChatMessageBubble(
     theme: ChatThemePalette,
     voicePlaybackState: VoicePlaybackState,
     onImageClick: (Any) -> Unit,
+    onVideoFullscreenClick: (String) -> Unit,
     onToggleVoicePlayback: (String, Long) -> Unit,
-    onToggleChatVoicePlayback: ((ChatMessageEntity) -> Unit)?
+    onToggleChatVoicePlayback: ((ChatMessageEntity) -> Unit)?,
+    onToggleLike: () -> Unit,
+    onRequestDelete: () -> Unit
 ) {
     val context = LocalContext.current
+    val appTheme = LocalUsAppTheme.current
+    val haptics = LocalHapticFeedback.current
     val alignment = if (isOwnMessage) Alignment.End else Alignment.Start
     val bubbleShape = RoundedCornerShape(
         topStart = 18.dp,
@@ -856,7 +1193,9 @@ private fun ChatMessageBubble(
     )
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("chat_message_item_${message.id}"),
         horizontalAlignment = alignment
     ) {
         Row(
@@ -864,6 +1203,7 @@ private fun ChatMessageBubble(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
         ) {
+            SenderAvatar(sender = message.sender, size = 18.dp)
             Text(
                 text = message.sender,
                 style = MaterialTheme.typography.labelSmall,
@@ -873,32 +1213,54 @@ private fun ChatMessageBubble(
             Text(
                 text = "• ${TimeUtils.formatMessageTime(message.timestamp)}",
                 style = MaterialTheme.typography.labelSmall,
-                color = SoftLilacText.copy(alpha = 0.7f)
+                color = appTheme.textSecondary.copy(alpha = 0.72f)
             )
             if (message.pendingSync) {
                 Icon(
                     imageVector = Icons.Filled.Schedule,
                     contentDescription = "Pending sync",
-                    tint = SoftLilacText.copy(alpha = 0.7f),
+                    tint = appTheme.textSecondary.copy(alpha = 0.7f),
                     modifier = Modifier.size(12.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.DoneAll,
+                    contentDescription = "Delivered",
+                    tint = theme.highlightColor.copy(alpha = 0.85f),
+                    modifier = Modifier.size(13.dp)
                 )
             }
         }
 
         val bubbleModifier = if (isOwnMessage) {
             Modifier
-                .widthIn(max = 310.dp)
+                .widthIn(max = 315.dp)
                 .clip(bubbleShape)
                 .background(Brush.linearGradient(listOf(theme.myBubbleStart, theme.myBubbleEnd)))
+                .border(1.dp, theme.highlightColor.copy(alpha = 0.28f), bubbleShape)
         } else {
             Modifier
-                .widthIn(max = 310.dp)
+                .widthIn(max = 315.dp)
                 .clip(bubbleShape)
                 .background(theme.partnerBubble)
-                .border(1.dp, theme.partnerBubbleBorder.copy(alpha = 0.55f), bubbleShape)
+                .border(1.dp, theme.partnerBubbleBorder.copy(alpha = 0.6f), bubbleShape)
         }
 
-        Box(modifier = bubbleModifier) {
+        Box(
+            modifier = bubbleModifier
+                .combinedClickable(
+                    onClick = {},
+                    onDoubleClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleLike()
+                    },
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onRequestDelete()
+                    }
+                )
+                .testTag("chat_bubble_${message.id}")
+        ) {
             Column(
                 modifier = Modifier.padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -948,6 +1310,79 @@ private fun ChatMessageBubble(
                         } else {
                             Text(
                                 text = "Photo unavailable offline",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ErrorBlush
+                            )
+                        }
+                    }
+
+                    "video" -> {
+                        val resolvedVideoPath by produceState<String?>(
+                            initialValue = message.localMediaPath?.takeIf {
+                                ChatMediaHelper.isLocalMediaAvailable(it)
+                            },
+                            message.remoteId,
+                            message.localMediaPath,
+                            message.mediaData
+                        ) {
+                            value = ChatMediaHelper.ensureVideoFilePath(
+                                context = context,
+                                remoteId = message.remoteId,
+                                localMediaPath = message.localMediaPath,
+                                mediaData = message.mediaData
+                            )
+                        }
+                        val videoKb = remember(resolvedVideoPath, message.mediaData) {
+                            val bytes = when {
+                                !resolvedVideoPath.isNullOrBlank() && File(resolvedVideoPath!!).exists() ->
+                                    File(resolvedVideoPath!!).length()
+                                !message.mediaData.isNullOrBlank() ->
+                                    ((message.mediaData.length * 3L) / 4L)
+                                else -> 0L
+                            }
+                            ((bytes + 512L) / 1024L).coerceAtLeast(1L)
+                        }
+                        if (!resolvedVideoPath.isNullOrBlank()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ChatVideoPlayerCard(
+                                    videoPath = resolvedVideoPath!!,
+                                    durationMs = message.voiceDurationMs,
+                                    messageId = message.id,
+                                    accentColor = theme.accentColor,
+                                    highlightColor = theme.highlightColor,
+                                    onOpenFullscreen = onVideoFullscreenClick
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = appTheme.background.copy(alpha = 0.72f)
+                                    ) {
+                                        Text(
+                                            text = formatDurationMs(message.voiceDurationMs),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = theme.highlightColor,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = appTheme.background.copy(alpha = 0.72f)
+                                    ) {
+                                        Text(
+                                            text = "$videoKb KB",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = appTheme.textSecondary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Video clip unavailable offline",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ErrorBlush
                             )
@@ -1006,7 +1441,7 @@ private fun ChatMessageBubble(
                                 contentPadding = PaddingValues(0.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = theme.highlightColor,
-                                    contentColor = Color(0xFF140924)
+                                    contentColor = Color(0xFF0E0D12)
                                 ),
                                 modifier = Modifier.size(48.dp)
                             ) {
@@ -1016,17 +1451,15 @@ private fun ChatMessageBubble(
                                 )
                             }
 
-                            Column(modifier = Modifier.weight(1f)) {
-                                LinearProgressIndicator(
-                                    progress = { progress },
-                                    color = theme.highlightColor,
-                                    trackColor = Color.White.copy(alpha = 0.2f),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(999.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                VoiceWaveformBars(
+                                    progress = progress,
+                                    activeColor = theme.highlightColor,
+                                    inactiveColor = Color.White.copy(alpha = 0.25f)
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
                                 val shownMs = if (isActiveTrack && voicePlaybackState.positionMs > 0L) {
                                     voicePlaybackState.positionMs
                                 } else {
@@ -1055,7 +1488,113 @@ private fun ChatMessageBubble(
                 }
             }
         }
+
+        // Reaction / "Seen & Liked" status + quick like & delete actions
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+        ) {
+            if (message.isLiked) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = appTheme.surface,
+                    border = BorderStroke(1.dp, theme.highlightColor.copy(alpha = 0.55f)),
+                    modifier = Modifier.testTag("chat_liked_badge_${message.id}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Favorite,
+                            contentDescription = null,
+                            tint = theme.highlightColor,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = "Seen & liked by ${message.likedBy ?: "Partner"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = appTheme.textPrimary
+                        )
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleLike()
+                },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("chat_like_button_${message.id}")
+            ) {
+                Icon(
+                    imageVector = if (message.isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = if (message.isLiked) "Unlike message" else "Like message",
+                    tint = if (message.isLiked) theme.highlightColor else appTheme.textSecondary.copy(alpha = 0.7f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onRequestDelete,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("chat_delete_button_${message.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = "Delete message",
+                    tint = appTheme.textSecondary.copy(alpha = 0.65f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
     }
+}
+
+@Composable
+private fun VoiceWaveformBars(
+    progress: Float,
+    activeColor: Color,
+    inactiveColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val heights = remember {
+        listOf(0.35f, 0.7f, 0.5f, 0.95f, 0.65f, 0.45f, 0.85f, 0.6f, 0.9f, 0.55f, 0.75f, 0.4f, 0.8f, 0.5f)
+    }
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(22.dp)
+    ) {
+        val barCount = heights.size
+        val step = size.width / barCount
+        val barWidth = (step * 0.55f).coerceAtLeast(2.dp.toPx())
+        heights.forEachIndexed { idx, frac ->
+            val barProgress = (idx + 1).toFloat() / barCount.toFloat()
+            val color = if (progress > 0f && barProgress <= progress) activeColor else inactiveColor
+            val barHeight = size.height * frac
+            val top = (size.height - barHeight) / 2f
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(idx * step + (step - barWidth) / 2f, top),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            )
+        }
+    }
+}
+
+private fun createCaptureVideoUri(context: Context): Uri {
+    val dir = File(context.cacheDir, "chat_video_capture").apply {
+        if (!exists()) mkdirs()
+    }
+    val file = File(dir, "capture_${UUID.randomUUID()}.mp4")
+    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 }
 
 private fun formatDurationMs(ms: Long): String {

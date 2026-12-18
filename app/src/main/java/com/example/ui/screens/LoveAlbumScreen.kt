@@ -17,8 +17,10 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -35,22 +37,28 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Slideshow
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -74,9 +82,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,17 +101,16 @@ import com.example.ui.components.ButterflyDivider
 import com.example.ui.components.ButterflyMark
 import com.example.ui.components.FloatingButterfliesOverlay
 import com.example.ui.components.royalTextFieldColors
-import com.example.ui.theme.CrispWhiteText
-import com.example.ui.theme.ElectricLavender
-import com.example.ui.theme.LavenderPinkHighlight
-import com.example.ui.theme.OrchidPrimary
-import com.example.ui.theme.RoyalAmethystSurface
-import com.example.ui.theme.RoyalAmethystSurfaceHigh
-import com.example.ui.theme.RoyalOutline
-import com.example.ui.theme.RoyalVelvetBackground
-import com.example.ui.theme.RoyalVioletContainer
-import com.example.ui.theme.SoftLilacText
+import com.example.ui.theme.LocalUsAppTheme
 import kotlinx.coroutines.delay
+
+private enum class AlbumCategoryFilter(val label: String, val tag: String) {
+    ALL("All Photos", "album_filter_all"),
+    FAVORITES("Favorites", "album_filter_favorites"),
+    JOY_THE_CAT("Joy the Cat", "album_filter_cat"),
+    TRAVEL("Travel", "album_filter_travel"),
+    VIDEOS("Videos", "album_filter_videos")
+}
 
 @Composable
 fun LoveAlbumScreen(
@@ -109,6 +119,7 @@ fun LoveAlbumScreen(
     isMusicPlaying: Boolean,
     onAddAlbumPhoto: (Uri, caption: String, dateLabel: String) -> Unit,
     onDeleteAlbumPhoto: (Int) -> Unit,
+    onToggleSlideLike: (LoveAlbumSlide) -> Unit = {},
     onPickMusicUri: (Uri) -> Unit,
     onUseBuiltInAmbientMusic: () -> Unit,
     onStartSlideshowMusic: () -> Unit,
@@ -117,8 +128,32 @@ fun LoveAlbumScreen(
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier
 ) {
+    val appTheme = LocalUsAppTheme.current
     var pendingPickedPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var slideshowStartIndex by remember { mutableStateOf<Int?>(null) }
+    var selectedCategory by remember { mutableStateOf(AlbumCategoryFilter.ALL) }
+
+    val filteredSlides = remember(slides, selectedCategory) {
+        when (selectedCategory) {
+            AlbumCategoryFilter.ALL -> slides
+            AlbumCategoryFilter.FAVORITES -> slides.filter { it.isLiked }
+            AlbumCategoryFilter.JOY_THE_CAT -> slides.filter {
+                it.caption.contains("cat", ignoreCase = true) ||
+                    it.caption.contains("joy", ignoreCase = true) ||
+                    it.caption.contains("kitty", ignoreCase = true)
+            }
+            AlbumCategoryFilter.TRAVEL -> slides.filter {
+                it.fromStory ||
+                    it.caption.contains("travel", ignoreCase = true) ||
+                    it.caption.contains("trip", ignoreCase = true) ||
+                    it.caption.contains("date", ignoreCase = true)
+            }
+            AlbumCategoryFilter.VIDEOS -> slides.filter {
+                it.caption.contains("video", ignoreCase = true) ||
+                    it.imageUri.endsWith(".mp4", ignoreCase = true)
+            }
+        }
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -136,17 +171,23 @@ fun LoveAlbumScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .padding(contentPadding),
         contentAlignment = Alignment.TopCenter
     ) {
+        val compactViewport = maxHeight < 520.dp
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = if (compactViewport) 6.dp else 12.dp,
+                bottom = 32.dp
+            ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactViewport) 8.dp else 12.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp)
@@ -154,34 +195,148 @@ fun LoveAlbumScreen(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compactViewport) 8.dp else 12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column {
-                        Text(
-                            text = stringResource(R.string.love_album_title),
-                            style = MaterialTheme.typography.displayMedium,
-                            color = CrispWhiteText
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = stringResource(R.string.love_album_subtitle),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = SoftLilacText
-                        )
+                    if (!compactViewport) {
+                        Column {
+                            Text(
+                                text = stringResource(R.string.love_album_title),
+                                style = MaterialTheme.typography.displayMedium,
+                                color = appTheme.textPrimary
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.love_album_subtitle),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = appTheme.textSecondary
+                            )
+                        }
+                    }
+
+                    // Category filter pills
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("album_filter_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AlbumCategoryFilter.entries.forEach { category ->
+                            val isSelected = selectedCategory == category
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { selectedCategory = category },
+                                label = { Text(category.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = appTheme.container,
+                                    selectedLabelColor = appTheme.highlight,
+                                    containerColor = appTheme.surface,
+                                    labelColor = appTheme.textSecondary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = appTheme.outline,
+                                    selectedBorderColor = appTheme.glowBorder
+                                ),
+                                modifier = Modifier.testTag(category.tag)
+                            )
+                        }
+                    }
+
+                    // Featured Photo Spotlight when slides are present
+                    if (!compactViewport && filteredSlides.isNotEmpty()) {
+                        val spotlight = filteredSlides.first()
+                        Surface(
+                            onClick = { slideshowStartIndex = 0 },
+                            shape = RoundedCornerShape(24.dp),
+                            color = appTheme.surface,
+                            border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(188.dp)
+                                .testTag("album_featured_card")
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                AsyncImage(
+                                    model = spotlight.imageUri,
+                                    contentDescription = "Featured memory ${spotlight.caption}",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(
+                                                    Color.Transparent,
+                                                    appTheme.background.copy(alpha = 0.88f)
+                                                )
+                                            )
+                                        )
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = appTheme.container.copy(alpha = 0.92f),
+                                    border = BorderStroke(1.dp, appTheme.highlight.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = appTheme.highlight,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "Featured Memory",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = appTheme.highlight,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(14.dp)
+                                ) {
+                                    Text(
+                                        text = spotlight.caption,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = appTheme.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = spotlight.dateLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = appTheme.textSecondary
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     // Cinematic Slideshow & Add Photo Hero Controls
                     Surface(
                         shape = RoundedCornerShape(24.dp),
-                        color = RoyalAmethystSurface,
-                        border = BorderStroke(1.dp, OrchidPrimary.copy(alpha = 0.5f)),
+                        color = appTheme.surface,
+                        border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.5f)),
                         tonalElevation = 6.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            modifier = Modifier.padding(if (compactViewport) 10.dp else 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (compactViewport) 8.dp else 12.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -189,15 +344,15 @@ fun LoveAlbumScreen(
                             ) {
                                 Button(
                                     onClick = { slideshowStartIndex = 0 },
-                                    enabled = slides.isNotEmpty(),
+                                    enabled = filteredSlides.isNotEmpty(),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = OrchidPrimary,
-                                        contentColor = CrispWhiteText
+                                        containerColor = appTheme.primary,
+                                        contentColor = appTheme.textPrimary
                                     ),
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
                                         .weight(1.3f)
-                                        .height(50.dp)
+                                        .height(48.dp)
                                         .testTag("play_slideshow_button")
                                 ) {
                                     Icon(
@@ -215,72 +370,74 @@ fun LoveAlbumScreen(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                         )
                                     },
-                                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.6f)),
+                                    border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.6f)),
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(50.dp)
+                                        .height(48.dp)
                                         .testTag("album_add_photo_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.AddPhotoAlternate,
                                         contentDescription = "Upload photo to Love Album",
-                                        tint = LavenderPinkHighlight,
+                                        tint = appTheme.highlight,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Add Photo", color = LavenderPinkHighlight)
+                                    Text("Add Photo", color = appTheme.highlight)
                                 }
                             }
 
-                            // Background Music Picker Row
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = RoyalAmethystSurfaceHigh,
-                                border = BorderStroke(1.dp, RoyalOutline),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                            if (!compactViewport) {
+                                // Background Music Picker Row
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = appTheme.surfaceHigh,
+                                    border = BorderStroke(1.dp, appTheme.outline),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.weight(1f)
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.MusicNote,
-                                            contentDescription = null,
-                                            tint = LavenderPinkHighlight,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Column {
-                                            Text(
-                                                text = if (backgroundMusicPath != null) "Custom Song Ready" else "Built-in Romantic Piano",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = CrispWhiteText
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.MusicNote,
+                                                contentDescription = null,
+                                                tint = appTheme.highlight,
+                                                modifier = Modifier.size(18.dp)
                                             )
-                                            Text(
-                                                text = if (backgroundMusicPath != null) "Plays automatically in slideshow" else "Soft ambient melody fallback",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = SoftLilacText
-                                            )
-                                        }
-                                    }
-
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (backgroundMusicPath != null) {
-                                            TextButton(onClick = onUseBuiltInAmbientMusic) {
-                                                Text("Reset", color = SoftLilacText)
+                                            Column {
+                                                Text(
+                                                    text = if (backgroundMusicPath != null) "Custom Song Ready" else "Built-in Romantic Piano",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = appTheme.textPrimary
+                                                )
+                                                Text(
+                                                    text = if (backgroundMusicPath != null) "Plays automatically in slideshow" else "Soft ambient melody fallback",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = appTheme.textSecondary
+                                                )
                                             }
                                         }
-                                        TextButton(
-                                            onClick = { musicPickerLauncher.launch("audio/*") },
-                                            modifier = Modifier.testTag("pick_album_music_button")
-                                        ) {
-                                            Text("Pick Song", color = LavenderPinkHighlight)
+
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (backgroundMusicPath != null) {
+                                                TextButton(onClick = onUseBuiltInAmbientMusic) {
+                                                    Text("Reset", color = appTheme.textSecondary)
+                                                }
+                                            }
+                                            TextButton(
+                                                onClick = { musicPickerLauncher.launch("audio/*") },
+                                                modifier = Modifier.testTag("pick_album_music_button")
+                                            ) {
+                                                Text("Pick Song", color = appTheme.highlight)
+                                            }
                                         }
                                     }
                                 }
@@ -290,12 +447,12 @@ fun LoveAlbumScreen(
                 }
             }
 
-            if (slides.isEmpty()) {
+            if (filteredSlides.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Surface(
                         shape = RoundedCornerShape(24.dp),
-                        color = RoyalAmethystSurface.copy(alpha = 0.85f),
-                        border = BorderStroke(1.dp, RoyalOutline),
+                        color = appTheme.surface,
+                        border = BorderStroke(1.dp, appTheme.outline),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 12.dp)
@@ -305,23 +462,36 @@ fun LoveAlbumScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            ButterflyMark(modifier = Modifier.size(38.dp), animated = true)
+                            ButterflyMark(
+                                modifier = Modifier.size(38.dp),
+                                animated = true,
+                                wingColor = appTheme.primary,
+                                highlightColor = appTheme.highlight
+                            )
                             Icon(
                                 imageVector = Icons.Filled.PhotoLibrary,
                                 contentDescription = null,
-                                tint = ElectricLavender,
+                                tint = appTheme.secondary,
                                 modifier = Modifier.size(36.dp)
                             )
                             Text(
-                                text = "Your Love Album Awaits",
+                                text = if (slides.isEmpty()) {
+                                    "Your Love Album Awaits"
+                                } else {
+                                    "No ${selectedCategory.label} Yet"
+                                },
                                 style = MaterialTheme.typography.headlineMedium,
-                                color = CrispWhiteText,
+                                color = appTheme.textPrimary,
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                text = "Every photo you add in Our Story—or upload directly right here—automatically appears in this gallery for your cinematic slideshow with music.",
+                                text = if (slides.isEmpty()) {
+                                    "Every photo you add in Our Story—or upload directly right here—automatically appears in this gallery for your cinematic slideshow with music."
+                                } else {
+                                    "Tap \"All Photos\" or upload a new photo to fill this collection."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = SoftLilacText,
+                                color = appTheme.textSecondary,
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -329,12 +499,13 @@ fun LoveAlbumScreen(
                 }
             } else {
                 itemsIndexed(
-                    items = slides,
+                    items = filteredSlides,
                     key = { _, item -> item.key }
                 ) { index, slide ->
                     AlbumPhotoCard(
                         slide = slide,
                         onClick = { slideshowStartIndex = index },
+                        onToggleLike = { onToggleSlideLike(slide) },
                         onDelete = slide.albumPhotoId?.let { id -> { onDeleteAlbumPhoto(id) } }
                     )
                 }
@@ -353,11 +524,12 @@ fun LoveAlbumScreen(
         )
     }
 
-    if (slideshowStartIndex != null && slides.isNotEmpty()) {
+    if (slideshowStartIndex != null && filteredSlides.isNotEmpty()) {
         CinematicSlideshowOverlay(
-            slides = slides,
-            initialIndex = slideshowStartIndex!!.coerceIn(0, slides.lastIndex),
+            slides = filteredSlides,
+            initialIndex = slideshowStartIndex!!.coerceIn(0, filteredSlides.lastIndex),
             isMusicPlaying = isMusicPlaying,
+            onToggleSlideLike = onToggleSlideLike,
             onStartMusic = onStartSlideshowMusic,
             onToggleMusic = onToggleSlideshowMusic,
             onStopMusic = onStopSlideshowMusic,
@@ -370,12 +542,15 @@ fun LoveAlbumScreen(
 private fun AlbumPhotoCard(
     slide: LoveAlbumSlide,
     onClick: () -> Unit,
+    onToggleLike: () -> Unit,
     onDelete: (() -> Unit)?
 ) {
+    val appTheme = LocalUsAppTheme.current
+    val haptics = LocalHapticFeedback.current
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = RoyalAmethystSurface,
-        border = BorderStroke(1.dp, OrchidPrimary.copy(alpha = 0.45f)),
+        color = appTheme.surface,
+        border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.45f)),
         tonalElevation = 4.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -397,26 +572,64 @@ private fun AlbumPhotoCard(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                RoyalVelvetBackground.copy(alpha = 0.88f)
+                                appTheme.background.copy(alpha = 0.88f)
                             )
                         )
                     )
             )
 
-            if (onDelete != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 IconButton(
-                    onClick = onDelete,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleLike()
+                    },
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .size(34.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("like_album_${slide.key}")
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Delete album photo",
-                        tint = CrispWhiteText,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(appTheme.background.copy(alpha = 0.68f))
+                    ) {
+                        Icon(
+                            imageVector = if (slide.isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = if (slide.isLiked) "Unlike photo" else "Like photo",
+                            tint = if (slide.isLiked) appTheme.highlight else appTheme.textPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                if (onDelete != null) {
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(appTheme.background.copy(alpha = 0.68f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "Delete album photo",
+                                tint = appTheme.textPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -428,12 +641,12 @@ private fun AlbumPhotoCard(
                 if (slide.fromStory) {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = RoyalVioletContainer.copy(alpha = 0.9f)
+                        color = appTheme.container.copy(alpha = 0.92f)
                     ) {
                         Text(
                             text = "Our Story",
                             style = MaterialTheme.typography.labelSmall,
-                            color = LavenderPinkHighlight,
+                            color = appTheme.highlight,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
@@ -442,14 +655,14 @@ private fun AlbumPhotoCard(
                 Text(
                     text = slide.caption,
                     style = MaterialTheme.typography.titleSmall,
-                    color = CrispWhiteText,
+                    color = appTheme.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = slide.dateLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = SoftLilacText,
+                    color = appTheme.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -464,14 +677,15 @@ private fun AddAlbumPhotoCaptionDialog(
     onSave: (caption: String, dateLabel: String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val appTheme = LocalUsAppTheme.current
     var caption by remember { mutableStateOf("") }
     var dateLabel by remember { mutableStateOf(TimeUtils.formatDateOnly(System.currentTimeMillis())) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = RoyalAmethystSurface,
-        titleContentColor = CrispWhiteText,
-        textContentColor = SoftLilacText,
+        containerColor = appTheme.surface,
+        titleContentColor = appTheme.textPrimary,
+        textContentColor = appTheme.textSecondary,
         title = {
             Text("Add Photo to Love Album", style = MaterialTheme.typography.headlineMedium)
         },
@@ -511,8 +725,8 @@ private fun AddAlbumPhotoCaptionDialog(
             Button(
                 onClick = { onSave(caption, dateLabel) },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = OrchidPrimary,
-                    contentColor = CrispWhiteText
+                    containerColor = appTheme.primary,
+                    contentColor = appTheme.textPrimary
                 )
             ) {
                 Text("Add to Album")
@@ -520,7 +734,7 @@ private fun AddAlbumPhotoCaptionDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = SoftLilacText)
+                Text("Cancel", color = appTheme.textSecondary)
             }
         }
     )
@@ -531,13 +745,16 @@ private fun CinematicSlideshowOverlay(
     slides: List<LoveAlbumSlide>,
     initialIndex: Int,
     isMusicPlaying: Boolean,
+    onToggleSlideLike: (LoveAlbumSlide) -> Unit,
     onStartMusic: () -> Unit,
     onToggleMusic: () -> Unit,
     onStopMusic: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val appTheme = LocalUsAppTheme.current
     var currentIndex by remember { mutableIntStateOf(initialIndex) }
     var isSlideshowPlaying by remember { mutableStateOf(true) }
+    val activeSlideForHeader = slides[currentIndex % slides.size]
 
     DisposableEffect(Unit) {
         onStartMusic()
@@ -580,7 +797,7 @@ private fun CinematicSlideshowOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(RoyalVelvetBackground)
+                .background(appTheme.background)
                 .testTag("cinematic_slideshow_overlay")
         ) {
             AnimatedContent(
@@ -610,9 +827,9 @@ private fun CinematicSlideshowOverlay(
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        RoyalVelvetBackground.copy(alpha = 0.55f),
+                                        appTheme.background.copy(alpha = 0.55f),
                                         Color.Transparent,
-                                        RoyalVelvetBackground.copy(alpha = 0.88f)
+                                        appTheme.background.copy(alpha = 0.88f)
                                     )
                                 )
                             )
@@ -620,7 +837,7 @@ private fun CinematicSlideshowOverlay(
                 }
             }
 
-            // Floating Purple Butterflies & Heart Sparkles across the slideshow
+            // Floating Butterflies & Heart Sparkles across the slideshow
             FloatingButterfliesOverlay(
                 count = 8,
                 includeSparkleHearts = true
@@ -637,23 +854,37 @@ private fun CinematicSlideshowOverlay(
             ) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = RoyalVelvetBackground.copy(alpha = 0.72f),
-                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.5f))
+                    color = appTheme.background.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.5f))
                 ) {
                     Text(
                         text = "${currentIndex + 1} / ${slides.size}",
                         style = MaterialTheme.typography.labelLarge,
-                        color = CrispWhiteText,
+                        color = appTheme.textPrimary,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                     )
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconButton(
+                        onClick = { onToggleSlideLike(activeSlideForHeader) },
+                        modifier = Modifier
+                            .background(appTheme.background.copy(alpha = 0.75f), CircleShape)
+                            .minimumInteractiveComponentSize()
+                            .testTag("slideshow_like_button")
+                    ) {
+                        Icon(
+                            imageVector = if (activeSlideForHeader.isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = if (activeSlideForHeader.isLiked) "Unlike slideshow photo" else "Like slideshow photo",
+                            tint = if (activeSlideForHeader.isLiked) appTheme.highlight else appTheme.textPrimary
+                        )
+                    }
+
                     Surface(
                         onClick = onToggleMusic,
                         shape = CircleShape,
-                        color = RoyalVelvetBackground.copy(alpha = 0.75f),
-                        border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.5f)),
+                        color = appTheme.background.copy(alpha = 0.75f),
+                        border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.5f)),
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Row(
@@ -664,13 +895,13 @@ private fun CinematicSlideshowOverlay(
                             Icon(
                                 imageVector = Icons.Filled.MusicNote,
                                 contentDescription = if (isMusicPlaying) "Mute music" else "Play music",
-                                tint = if (isMusicPlaying) LavenderPinkHighlight else SoftLilacText,
+                                tint = if (isMusicPlaying) appTheme.highlight else appTheme.textSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = if (isMusicPlaying) "Music On" else "Paused",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CrispWhiteText
+                                color = appTheme.textPrimary
                             )
                         }
                     }
@@ -678,13 +909,13 @@ private fun CinematicSlideshowOverlay(
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier
-                            .background(RoyalVelvetBackground.copy(alpha = 0.75f), CircleShape)
+                            .background(appTheme.background.copy(alpha = 0.75f), CircleShape)
                             .minimumInteractiveComponentSize()
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Exit slideshow",
-                            tint = CrispWhiteText
+                            tint = appTheme.textPrimary
                         )
                     }
                 }
@@ -706,13 +937,13 @@ private fun CinematicSlideshowOverlay(
                 Text(
                     text = activeSlide.caption,
                     style = MaterialTheme.typography.headlineLarge,
-                    color = CrispWhiteText,
+                    color = appTheme.textPrimary,
                     textAlign = TextAlign.Center
                 )
                 Text(
                     text = activeSlide.dateLabel,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = LavenderPinkHighlight,
+                    color = appTheme.highlight,
                     textAlign = TextAlign.Center
                 )
 
@@ -725,29 +956,29 @@ private fun CinematicSlideshowOverlay(
                             currentIndex = if (currentIndex == 0) slides.lastIndex else currentIndex - 1
                         },
                         modifier = Modifier
-                            .background(RoyalAmethystSurface.copy(alpha = 0.75f), CircleShape)
+                            .background(appTheme.surface.copy(alpha = 0.8f), CircleShape)
                             .minimumInteractiveComponentSize()
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                             contentDescription = "Previous photo",
-                            tint = CrispWhiteText
+                            tint = appTheme.textPrimary
                         )
                     }
 
                     Surface(
                         onClick = { isSlideshowPlaying = !isSlideshowPlaying },
                         shape = CircleShape,
-                        color = OrchidPrimary,
+                        color = appTheme.primary,
                         modifier = Modifier
-                            .size(54.dp)
                             .minimumInteractiveComponentSize()
+                            .size(54.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = if (isSlideshowPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 contentDescription = if (isSlideshowPlaying) "Pause slideshow" else "Resume slideshow",
-                                tint = CrispWhiteText,
+                                tint = appTheme.textPrimary,
                                 modifier = Modifier.size(26.dp)
                             )
                         }
@@ -758,13 +989,13 @@ private fun CinematicSlideshowOverlay(
                             currentIndex = (currentIndex + 1) % slides.size
                         },
                         modifier = Modifier
-                            .background(RoyalAmethystSurface.copy(alpha = 0.75f), CircleShape)
+                            .background(appTheme.surface.copy(alpha = 0.8f), CircleShape)
                             .minimumInteractiveComponentSize()
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = "Next photo",
-                            tint = CrispWhiteText
+                            tint = appTheme.textPrimary
                         )
                     }
                 }

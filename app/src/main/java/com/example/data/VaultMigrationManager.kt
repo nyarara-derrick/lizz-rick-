@@ -90,6 +90,7 @@ class VaultMigrationManager(
 
             val envelopesJson = JSONArray().apply {
                 envelopes.forEach { env ->
+                    val voiceEntry = registerMedia(env.voiceNotePath, "env_voice")
                     put(
                         JSONObject().apply {
                             put("remoteId", env.remoteId)
@@ -101,6 +102,14 @@ class VaultMigrationManager(
                                 put("unlockAtMillis", JSONObject.NULL)
                             }
                             put("isOpened", env.isOpened)
+                            if (env.openedAt != null) {
+                                put("openedAt", env.openedAt)
+                            } else {
+                                put("openedAt", JSONObject.NULL)
+                            }
+                            put("voiceMedia", voiceEntry ?: JSONObject.NULL)
+                            put("voiceDurationMs", env.voiceDurationMs)
+                            put("isLiked", env.isLiked)
                             put("isDefault", env.isDefault)
                             put("createdAt", env.createdAt)
                         }
@@ -123,7 +132,9 @@ class VaultMigrationManager(
                             put("imageMedia", imgEntry ?: JSONObject.NULL)
                             put("voiceMedia", voiceEntry ?: JSONObject.NULL)
                             put("voiceDurationMs", m.voiceDurationMs)
+                            put("isLiked", m.isLiked)
                             put("isDefault", m.isDefault)
+                            put("milestoneDateMillis", m.milestoneDateMillis)
                             put("createdAt", m.createdAt)
                         }
                     )
@@ -160,6 +171,7 @@ class VaultMigrationManager(
                                 } else {
                                     put("sourceMilestoneId", JSONObject.NULL)
                                 }
+                                put("isLiked", p.isLiked)
                                 put("createdAt", p.createdAt)
                             }
                         )
@@ -168,7 +180,7 @@ class VaultMigrationManager(
             }
 
             val rootJson = JSONObject().apply {
-                put("schemaVersion", 3)
+                put("schemaVersion", 4)
                 put("exportedAt", System.currentTimeMillis())
                 put(
                     "preferences",
@@ -295,13 +307,23 @@ class VaultMigrationManager(
                     val rId = obj.optString("remoteId").ifBlank {
                         if (obj.optBoolean("isDefault", false)) "seed_env_${i + 1}" else "env_${UUID.randomUUID()}"
                     }
+                    val openedAtMillis = if (obj.isNull("openedAt")) {
+                        null
+                    } else {
+                        obj.optLong("openedAt")
+                    }
+                    val voiceEntry = if (obj.isNull("voiceMedia")) null else obj.optString("voiceMedia")
                     add(
                         EnvelopeEntity(
                             remoteId = rId,
                             title = obj.getString("title"),
-                            content = obj.getString("content"),
+                            content = obj.optString("content", ""),
                             unlockAtMillis = unlockMillis,
                             isOpened = obj.optBoolean("isOpened", false),
+                            openedAt = openedAtMillis,
+                            voiceNotePath = resolveRestoredPath(voiceEntry),
+                            voiceDurationMs = obj.optLong("voiceDurationMs", 0L),
+                            isLiked = obj.optBoolean("isLiked", false),
                             isDefault = obj.optBoolean("isDefault", false),
                             createdAt = obj.optLong("createdAt", System.currentTimeMillis())
                         )
@@ -318,6 +340,8 @@ class VaultMigrationManager(
                     val rId = obj.optString("remoteId").ifBlank {
                         if (obj.optBoolean("isDefault", false)) "seed_milestone_${i + 1}" else "milestone_${UUID.randomUUID()}"
                     }
+                    val created = obj.optLong("createdAt", System.currentTimeMillis())
+                    val mDate = obj.optLong("milestoneDateMillis", created)
                     add(
                         StoryMilestoneEntity(
                             remoteId = rId,
@@ -329,8 +353,10 @@ class VaultMigrationManager(
                             imageUri = resolveRestoredUri(imgEntry),
                             voiceNotePath = resolveRestoredPath(voiceEntry),
                             voiceDurationMs = obj.optLong("voiceDurationMs", 0L),
+                            isLiked = obj.optBoolean("isLiked", false),
                             isDefault = obj.optBoolean("isDefault", false),
-                            createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                            milestoneDateMillis = mDate,
+                            createdAt = created
                         )
                     )
                 }
@@ -371,6 +397,7 @@ class VaultMigrationManager(
                             caption = obj.optString("caption", ""),
                             dateLabel = obj.optString("dateLabel", ""),
                             sourceMilestoneId = srcId,
+                            isLiked = obj.optBoolean("isLiked", false),
                             createdAt = obj.optLong("createdAt", System.currentTimeMillis())
                         )
                     )

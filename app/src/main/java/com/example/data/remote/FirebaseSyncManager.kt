@@ -24,6 +24,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
@@ -98,6 +99,9 @@ class FirebaseSyncManager(
     }
 
     private val firestore: FirebaseFirestore? by lazy {
+        if ("robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)) {
+            return@lazy null
+        }
         runCatching {
             if (FirebaseApp.getApps(context).isEmpty()) {
                 FirebaseApp.initializeApp(context)
@@ -389,7 +393,10 @@ class FirebaseSyncManager(
                     startedAt = snapshot.safeLong("startedAt") ?: 0L,
                     updatedAt = snapshot.safeLong("updatedAt") ?: 0L
                 )
-                _callSessionState.value = parsed
+                val isStaleRinging = parsed.status == CallSessionState.STATUS_RINGING &&
+                    parsed.updatedAt > 0L &&
+                    (System.currentTimeMillis() - parsed.updatedAt) > 10L * 60L * 1000L
+                _callSessionState.value = if (isStaleRinging) CallSessionState() else parsed
             } else {
                 _callSessionState.value = CallSessionState()
             }
@@ -503,8 +510,11 @@ class FirebaseSyncManager(
             runCatching {
                 val remoteId = doc.id
                 val content = doc.safeString("content", "body", "message", "text") ?: ""
+                val voiceBase64 = doc.safeString("voiceBase64", "voiceData", "inlineAudioBase64", "audioBase64")
+                val voiceDurationMs = doc.safeLong("voiceDurationMs") ?: 0L
+                val isLiked = doc.safeBoolean("isLiked") ?: false
                 val title = doc.safeString("title", "name", "subject")
-                    ?: if (content.isNotBlank()) "Love Letter" else return@runCatching
+                    ?: if (content.isNotBlank() || !voiceBase64.isNullOrBlank()) "Love Letter" else return@runCatching
                 val unlockAtMillis = doc.safeLong("unlockAtMillis")
                 val isOpened = doc.safeBoolean("isOpened") ?: false
                 val isDefault = doc.safeBoolean("isDefault") ?: false
@@ -516,6 +526,24 @@ class FirebaseSyncManager(
                     ?: existing?.openedAt
                     ?: if (isOpened) updatedAt else null
 
+                if (existing != null && existing.pendingSync && existing.updatedAt > updatedAt) {
+                    return@runCatching
+                }
+
+                val resolvedVoicePath = if (!voiceBase64.isNullOrBlank()) {
+                    val existingValid = existing?.voiceNotePath
+                        ?.takeIf { existing.voiceData == voiceBase64 && localFileExists(it) }
+                    existingValid ?: resolveRemoteMediaToLocalCache(
+                        remoteUrl = null,
+                        inlineBase64 = voiceBase64,
+                        cacheKey = "env_voice_$remoteId",
+                        extension = ".m4a",
+                        asFileUri = false
+                    )
+                } else {
+                    null
+                }
+
                 if (existing == null) {
                     if (!isDeleted) {
                         dao.insertEnvelope(
@@ -526,6 +554,10 @@ class FirebaseSyncManager(
                                 unlockAtMillis = unlockAtMillis,
                                 isOpened = isOpened,
                                 openedAt = openedAt,
+                                voiceNotePath = resolvedVoicePath,
+                                voiceData = voiceBase64,
+                                voiceDurationMs = voiceDurationMs,
+                                isLiked = isLiked,
                                 isDefault = isDefault,
                                 createdAt = createdAt,
                                 updatedAt = updatedAt,
@@ -542,6 +574,10 @@ class FirebaseSyncManager(
                             unlockAtMillis = unlockAtMillis,
                             isOpened = isOpened,
                             openedAt = openedAt,
+                            voiceNotePath = resolvedVoicePath,
+                            voiceData = voiceBase64,
+                            voiceDurationMs = voiceDurationMs,
+                            isLiked = isLiked,
                             isDeleted = isDeleted,
                             updatedAt = updatedAt,
                             pendingSync = false
@@ -577,6 +613,7 @@ class FirebaseSyncManager(
                     "voiceBase64"
                 )
                 val voiceDurationMs = doc.safeLong("voiceDurationMs") ?: 0L
+                val isLiked = doc.safeBoolean("isLiked") ?: false
                 val isDefault = doc.safeBoolean("isDefault") ?: false
                 val isDeleted = doc.safeBoolean("isDeleted") ?: false
                 val createdAt = doc.safeLong("createdAt") ?: System.currentTimeMillis()
@@ -638,6 +675,7 @@ class FirebaseSyncManager(
                     voiceNotePath = resolvedLocalVoice,
                     remoteVoiceUrl = remoteVoiceUrl ?: existing?.remoteVoiceUrl,
                     voiceDurationMs = voiceDurationMs,
+                    isLiked = isLiked,
                     isDefault = isDefault,
                     milestoneDateMillis = milestoneDateMillis,
                     createdAt = createdAt,
@@ -726,6 +764,7 @@ class FirebaseSyncManager(
                     "photoBase64",
                     "imageBase64"
                 )
+                val isLiked = doc.safeBoolean("isLiked") ?: false
                 val isDeleted = doc.safeBoolean("isDeleted") ?: false
                 val createdAt = doc.safeLong("createdAt") ?: System.currentTimeMillis()
                 val updatedAt = doc.safeLong("updatedAt") ?: createdAt
@@ -765,6 +804,7 @@ class FirebaseSyncManager(
                     remoteImageUrl = remoteImageUrl ?: existing?.remoteImageUrl,
                     caption = caption,
                     dateLabel = dateLabel,
+                    isLiked = isLiked,
                     createdAt = createdAt,
                     updatedAt = updatedAt,
                     isDeleted = false,
@@ -787,17 +827,28 @@ class FirebaseSyncManager(
                 val mediaData = doc.safeString("mediaBase64", "mediaData", "inlineMediaBase64")
                 val mediaType = doc.safeString("mediaType") ?: "text"
                 val voiceDurationMs = doc.safeLong("voiceDurationMs") ?: 0L
+                val isLiked = doc.safeBoolean("isLiked") ?: false
+                val likedBy = doc.safeString("likedBy")
+                val likedAt = doc.safeLong("likedAt")
                 val timestamp = doc.safeLong("timestamp") ?: System.currentTimeMillis()
+                val updatedAt = doc.safeLong("updatedAt") ?: likedAt ?: timestamp
                 val isDeleted = doc.safeBoolean("isDeleted") ?: false
 
                 val existing = dao.getChatMessageByRemoteId(remoteId)
-                if (existing != null && existing.pendingSync && existing.timestamp > timestamp) {
+                if (existing != null && existing.pendingSync && existing.updatedAt >= updatedAt) {
                     return@runCatching
                 }
 
                 if (isDeleted) {
                     if (existing != null) {
-                        dao.updateChatMessage(existing.copy(isDeleted = true, pendingSync = false))
+                        dao.updateChatMessage(
+                            existing.copy(
+                                isDeleted = true,
+                                mediaData = null,
+                                updatedAt = updatedAt,
+                                pendingSync = false
+                            )
+                        )
                     }
                     return@runCatching
                 }
@@ -818,6 +869,13 @@ class FirebaseSyncManager(
                         extension = ".m4a",
                         asFileUri = false
                     )
+                    "video" -> resolveRemoteMediaToLocalCache(
+                        remoteUrl = mediaUrl,
+                        inlineBase64 = mediaData,
+                        cacheKey = "chat_video_$remoteId",
+                        extension = ".mp4",
+                        asFileUri = false
+                    )
                     else -> null
                 }
 
@@ -833,7 +891,11 @@ class FirebaseSyncManager(
                     localMediaPath = resolvedLocalMedia ?: existing?.localMediaPath,
                     mediaType = mediaType,
                     voiceDurationMs = voiceDurationMs,
+                    isLiked = isLiked,
+                    likedBy = likedBy,
+                    likedAt = likedAt,
                     timestamp = timestamp,
+                    updatedAt = updatedAt,
                     isDeleted = false,
                     pendingSync = false
                 )
@@ -881,23 +943,41 @@ class FirebaseSyncManager(
                 // 2. Push pending Envelopes
                 dao.getPendingEnvelopes().forEach { env ->
                     val rId = env.remoteId.ifBlank { "env_${env.id}" }
-                    val payload = hashMapOf<String, Any?>(
-                        "title" to env.title,
-                        "content" to env.content,
-                        "unlockAtMillis" to env.unlockAtMillis,
-                        "isOpened" to env.isOpened,
-                        "openedAt" to env.openedAt,
-                        "isDefault" to env.isDefault,
-                        "isDeleted" to env.isDeleted,
-                        "createdAt" to env.createdAt,
-                        "updatedAt" to env.updatedAt
-                    )
                     val path = "${coupleDoc.path}/$SUB_ENVELOPES/$rId"
                     try {
+                        var encodedVoiceData = env.voiceData
+                        if (!env.isDeleted && !env.voiceNotePath.isNullOrBlank() && encodedVoiceData.isNullOrBlank()) {
+                            encodedVoiceData = encodeInlineMedia(env.voiceNotePath, isImage = false)
+                        }
+                        if (encodedVoiceData != null && encodedVoiceData.length > ChatMediaHelper.MAX_BASE64_CHARS) {
+                            _chatMediaError.value =
+                                "Envelope voice note Base64 (${encodedVoiceData.length / 1024} KB) exceeds 700 KB limit."
+                            encodedVoiceData = null
+                        }
+
+                        val payload = hashMapOf<String, Any?>(
+                            "title" to env.title,
+                            "content" to env.content,
+                            "unlockAtMillis" to env.unlockAtMillis,
+                            "isOpened" to env.isOpened,
+                            "openedAt" to env.openedAt,
+                            "voiceBase64" to encodedVoiceData,
+                            "voiceDurationMs" to env.voiceDurationMs,
+                            "isLiked" to env.isLiked,
+                            "isDefault" to env.isDefault,
+                            "isDeleted" to env.isDeleted,
+                            "createdAt" to env.createdAt,
+                            "updatedAt" to env.updatedAt
+                        )
                         coupleDoc.collection(SUB_ENVELOPES).document(rId)
                             .set(payload, SetOptions.merge())
                             .awaitTask()
-                        dao.clearEnvelopePending(env.id)
+                        dao.updateEnvelope(
+                            env.copy(
+                                voiceData = encodedVoiceData,
+                                pendingSync = false
+                            )
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -960,6 +1040,7 @@ class FirebaseSyncManager(
                             "remoteImageUrl" to m.remoteImageUrl,
                             "remoteVoiceUrl" to m.remoteVoiceUrl,
                             "voiceDurationMs" to m.voiceDurationMs,
+                            "isLiked" to m.isLiked,
                             "isDefault" to m.isDefault,
                             "isDeleted" to m.isDeleted,
                             "milestoneDateMillis" to m.milestoneDateMillis,
@@ -994,6 +1075,7 @@ class FirebaseSyncManager(
                             "caption" to p.caption,
                             "dateLabel" to p.dateLabel,
                             "remoteImageUrl" to p.remoteImageUrl,
+                            "isLiked" to p.isLiked,
                             "isDeleted" to p.isDeleted,
                             "createdAt" to p.createdAt,
                             "updatedAt" to p.updatedAt
@@ -1021,13 +1103,16 @@ class FirebaseSyncManager(
                         if (!msg.isDeleted && msg.mediaType != "text" && encodedMediaData.isNullOrBlank()) {
                             val localPath = msg.localMediaPath
                             if (!localPath.isNullOrBlank()) {
-                                val isImage = msg.mediaType == "image"
-                                encodedMediaData = encodeInlineMedia(localPath, isImage = isImage)
+                                encodedMediaData = when (msg.mediaType) {
+                                    "image" -> encodeInlineMedia(localPath, isImage = true)
+                                    "video" -> ChatMediaHelper.encodeVideoFileToBase64(localPath).getOrNull()
+                                    else -> encodeInlineMedia(localPath, isImage = false)
+                                }
                                 if (encodedMediaData == null) {
-                                    _chatMediaError.value = if (isImage) {
-                                        "Photo couldn't be compressed under 250 KB."
-                                    } else {
-                                        "Voice note couldn't be encoded under 250 KB."
+                                    _chatMediaError.value = when (msg.mediaType) {
+                                        "image" -> "Photo couldn't be compressed under 250 KB."
+                                        "video" -> "Video couldn't be compressed under 500 KB."
+                                        else -> "Voice note couldn't be encoded under 250 KB."
                                     }
                                 }
                             }
@@ -1035,13 +1120,19 @@ class FirebaseSyncManager(
 
                         val payload = hashMapOf<String, Any?>(
                             "sender" to msg.sender,
-                            "text" to msg.text,
+                            "text" to if (msg.isDeleted) "" else msg.text,
                             "mediaType" to msg.mediaType,
                             "voiceDurationMs" to msg.voiceDurationMs,
+                            "isLiked" to msg.isLiked,
+                            "likedBy" to msg.likedBy,
+                            "likedAt" to msg.likedAt,
                             "timestamp" to msg.timestamp,
+                            "updatedAt" to msg.updatedAt,
                             "isDeleted" to msg.isDeleted
                         )
-                        if (!encodedMediaData.isNullOrBlank()) {
+                        if (msg.isDeleted) {
+                            payload["mediaBase64"] = FieldValue.delete()
+                        } else if (!encodedMediaData.isNullOrBlank()) {
                             if (encodedMediaData.length > ChatMediaHelper.MAX_BASE64_CHARS) {
                                 _chatMediaError.value =
                                     "Media Base64 (${encodedMediaData.length / 1024} KB) exceeds 700 KB limit."
@@ -1049,7 +1140,7 @@ class FirebaseSyncManager(
                             }
                             payload["mediaBase64"] = encodedMediaData
                         }
-                        if (!msg.mediaUrl.isNullOrBlank()) {
+                        if (!msg.isDeleted && !msg.mediaUrl.isNullOrBlank()) {
                             payload["mediaUrl"] = msg.mediaUrl
                         }
 
@@ -1059,7 +1150,7 @@ class FirebaseSyncManager(
 
                         dao.updateChatMessage(
                             msg.copy(
-                                mediaData = encodedMediaData ?: msg.mediaData,
+                                mediaData = if (msg.isDeleted) null else (encodedMediaData ?: msg.mediaData),
                                 pendingSync = false
                             )
                         )

@@ -7,8 +7,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,9 +46,10 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
@@ -81,12 +84,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -95,20 +103,13 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.audio.RecordedVoiceNote
 import com.example.audio.VoicePlaybackState
+import com.example.data.local.SeedData
 import com.example.data.local.StoryMilestoneEntity
 import com.example.ui.TimeUtils
+import com.example.ui.components.SenderAvatar
 import com.example.ui.components.royalTextFieldColors
-import com.example.ui.theme.CrispWhiteText
-import com.example.ui.theme.ElectricLavender
 import com.example.ui.theme.ErrorBlush
-import com.example.ui.theme.LavenderPinkHighlight
-import com.example.ui.theme.OrchidPrimary
-import com.example.ui.theme.RoyalAmethystSurface
-import com.example.ui.theme.RoyalAmethystSurfaceHigh
-import com.example.ui.theme.RoyalOutline
-import com.example.ui.theme.RoyalVelvetBackground
-import com.example.ui.theme.RoyalVioletContainer
-import com.example.ui.theme.SoftLilacText
+import com.example.ui.theme.LocalUsAppTheme
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -124,6 +125,7 @@ private val MilestoneCategories = listOf(
 @Composable
 fun OurStoryScreen(
     milestones: List<StoryMilestoneEntity>,
+    nowMillis: Long = System.currentTimeMillis(),
     voicePlaybackState: VoicePlaybackState,
     isRecordingVoice: Boolean,
     recordingElapsedMs: Long,
@@ -142,11 +144,31 @@ fun OurStoryScreen(
         voiceDurationMs: Long
     ) -> Unit,
     onDeleteMilestone: (Int) -> Unit,
+    onToggleMilestoneLike: (Int) -> Unit = {},
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier
 ) {
+    val appTheme = LocalUsAppTheme.current
     var showAddSheet by remember { mutableStateOf(false) }
     var previewImageUri by remember { mutableStateOf<String?>(null) }
+
+    val daysTogether = remember(nowMillis) {
+        TimeUtils.calculateDaysTogether(SeedData.relationshipStartMillis(), nowMillis)
+    }
+    val nextMonthlyDays = remember(nowMillis) {
+        val nextCal = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (timeInMillis <= nowMillis) {
+                add(Calendar.MONTH, 1)
+            }
+        }
+        TimeUtils.calculateCountdown(nextCal.timeInMillis, nowMillis).days
+    }
 
     Box(
         modifier = modifier
@@ -155,7 +177,7 @@ fun OurStoryScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 20.dp, top = 16.dp, bottom = 104.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 20.dp, top = 12.dp, bottom = 108.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 660.dp)
@@ -165,19 +187,46 @@ fun OurStoryScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 8.dp, bottom = 20.dp)
+                        .padding(start = 6.dp, bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.our_story_title),
-                        style = MaterialTheme.typography.displayMedium,
-                        color = CrispWhiteText
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.our_story_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SoftLilacText
-                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.our_story_title),
+                            style = MaterialTheme.typography.displayMedium,
+                            color = appTheme.textPrimary
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.our_story_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = appTheme.textSecondary
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("our_story_summary_chips"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StorySummaryChip(
+                            icon = Icons.Filled.Favorite,
+                            label = "$daysTogether Days Together",
+                            accent = appTheme.highlight
+                        )
+                        StorySummaryChip(
+                            icon = Icons.Filled.AutoAwesome,
+                            label = "${milestones.size} Memories",
+                            accent = appTheme.secondary
+                        )
+                        StorySummaryChip(
+                            icon = Icons.Filled.Schedule,
+                            label = "${nextMonthlyDays}d to Anniversary",
+                            accent = appTheme.primary
+                        )
+                    }
                 }
             }
 
@@ -192,6 +241,7 @@ fun OurStoryScreen(
                     voicePlaybackState = voicePlaybackState,
                     onToggleVoicePlayback = onToggleVoicePlayback,
                     onImageClick = { uri -> previewImageUri = uri },
+                    onToggleLike = { onToggleMilestoneLike(milestone.id) },
                     onDeleteClick = { onDeleteMilestone(milestone.id) }
                 )
             }
@@ -199,25 +249,23 @@ fun OurStoryScreen(
 
         ExtendedFloatingActionButton(
             onClick = { showAddSheet = true },
-            containerColor = OrchidPrimary,
-            contentColor = CrispWhiteText,
-            icon = {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = null
-                )
-            },
-            text = {
-                Text(
-                    text = stringResource(R.string.add_major_moment),
-                    style = MaterialTheme.typography.labelLarge
-                )
-            },
+            containerColor = appTheme.primary,
+            contentColor = appTheme.textPrimary,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(20.dp)
                 .testTag("add_memory_fab")
-        )
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = null
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "+ Add Memory",
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
     }
 
     if (showAddSheet) {
@@ -248,7 +296,7 @@ fun OurStoryScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(RoyalVelvetBackground.copy(alpha = 0.94f))
+                    .background(appTheme.background.copy(alpha = 0.96f))
                     .clickable { previewImageUri = null },
                 contentAlignment = Alignment.Center
             ) {
@@ -271,10 +319,43 @@ fun OurStoryScreen(
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Close photo preview",
-                        tint = CrispWhiteText
+                        tint = appTheme.textPrimary
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StorySummaryChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    accent: Color
+) {
+    val appTheme = LocalUsAppTheme.current
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = appTheme.surface,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = appTheme.textPrimary,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }
@@ -287,42 +368,55 @@ private fun TimelineMilestoneRow(
     voicePlaybackState: VoicePlaybackState,
     onToggleVoicePlayback: (String, Long) -> Unit,
     onImageClick: (String) -> Unit,
+    onToggleLike: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
+    val appTheme = LocalUsAppTheme.current
+    val haptics = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
+        // Vertical dashed connector with glowing node
+        Box(
             modifier = Modifier
-                .width(36.dp)
-                .fillMaxHeight()
+                .width(34.dp)
+                .fillMaxHeight(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Box(
+            val lineColor = appTheme.glowBorder.copy(alpha = 0.55f)
+            Canvas(
                 modifier = Modifier
-                    .width(2.5.dp)
-                    .height(22.dp)
-                    .background(
-                        if (isFirst) {
-                            Brush.verticalGradient(listOf(Color.Transparent, OrchidPrimary.copy(alpha = 0.7f)))
-                        } else {
-                            Brush.verticalGradient(listOf(OrchidPrimary.copy(alpha = 0.7f), LavenderPinkHighlight))
-                        }
+                    .width(4.dp)
+                    .fillMaxHeight()
+            ) {
+                val centerX = size.width / 2f
+                val startY = if (isFirst) 28.dp.toPx() else 0f
+                val endY = if (isLast) (size.height - 24.dp.toPx()).coerceAtLeast(startY) else size.height
+                if (endY > startY) {
+                    drawLine(
+                        color = lineColor,
+                        start = Offset(centerX, startY),
+                        end = Offset(centerX, endY),
+                        strokeWidth = 2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f), 0f)
                     )
-            )
+                }
+            }
 
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier
+                    .padding(top = 18.dp)
+                    .size(24.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(20.dp)
+                        .size(22.dp)
                         .background(
                             brush = Brush.radialGradient(
-                                colors = listOf(LavenderPinkHighlight.copy(alpha = 0.65f), Color.Transparent)
+                                colors = listOf(appTheme.highlight.copy(alpha = 0.65f), Color.Transparent)
                             ),
                             shape = CircleShape
                         )
@@ -331,30 +425,17 @@ private fun TimelineMilestoneRow(
                     modifier = Modifier
                         .size(11.dp)
                         .clip(CircleShape)
-                        .background(LavenderPinkHighlight)
+                        .background(appTheme.highlight)
                 )
             }
-
-            Box(
-                modifier = Modifier
-                    .width(2.5.dp)
-                    .weight(1f)
-                    .background(
-                        if (isLast) {
-                            Brush.verticalGradient(listOf(OrchidPrimary.copy(alpha = 0.7f), Color.Transparent))
-                        } else {
-                            Brush.verticalGradient(listOf(LavenderPinkHighlight, OrchidPrimary.copy(alpha = 0.7f)))
-                        }
-                    )
-            )
         }
 
         Spacer(modifier = Modifier.width(10.dp))
 
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = RoyalAmethystSurface,
-            border = BorderStroke(1.dp, OrchidPrimary.copy(alpha = 0.42f)),
+            color = appTheme.surface,
+            border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.42f)),
             tonalElevation = 4.dp,
             modifier = Modifier
                 .weight(1f)
@@ -376,8 +457,8 @@ private fun TimelineMilestoneRow(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = RoyalVioletContainer,
-                            border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.5f))
+                            color = appTheme.container,
+                            border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.5f))
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -387,13 +468,13 @@ private fun TimelineMilestoneRow(
                                 Icon(
                                     imageVector = Icons.Filled.AutoAwesome,
                                     contentDescription = null,
-                                    tint = LavenderPinkHighlight,
+                                    tint = appTheme.highlight,
                                     modifier = Modifier.size(11.dp)
                                 )
                                 Text(
                                     text = milestone.category,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = CrispWhiteText
+                                    color = appTheme.textPrimary
                                 )
                             }
                         }
@@ -401,21 +482,19 @@ private fun TimelineMilestoneRow(
                         Text(
                             text = milestone.dateLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = SoftLilacText
+                            color = appTheme.textSecondary
                         )
                     }
 
                     if (!milestone.isDefault) {
                         IconButton(
                             onClick = onDeleteClick,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(36.dp)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.DeleteOutline,
                                 contentDescription = "Delete memory",
-                                tint = SoftLilacText.copy(alpha = 0.75f),
+                                tint = appTheme.textSecondary.copy(alpha = 0.8f),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -427,7 +506,7 @@ private fun TimelineMilestoneRow(
                 Text(
                     text = milestone.title,
                     style = MaterialTheme.typography.headlineMedium,
-                    color = CrispWhiteText
+                    color = appTheme.textPrimary
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))
@@ -435,7 +514,7 @@ private fun TimelineMilestoneRow(
                 Text(
                     text = milestone.storyNote,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = SoftLilacText
+                    color = appTheme.textSecondary
                 )
 
                 if (!milestone.imageUri.isNullOrBlank()) {
@@ -467,30 +546,44 @@ private fun TimelineMilestoneRow(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = RoyalAmethystSurfaceHigh,
-                    border = BorderStroke(1.dp, RoyalOutline)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = appTheme.surfaceHigh,
+                        border = BorderStroke(1.dp, appTheme.outline)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(start = 5.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
+                        ) {
+                            SenderAvatar(sender = milestone.addedBy, size = 20.dp)
+                            Text(
+                                text = "Logged by ${milestone.addedBy}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = appTheme.textSecondary
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleLike()
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("like_milestone_${milestone.id}")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Favorite,
-                            contentDescription = null,
-                            tint = if (milestone.addedBy.equals("Lizz", ignoreCase = true)) {
-                                LavenderPinkHighlight
-                            } else {
-                                ElectricLavender
-                            },
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = "Logged by ${milestone.addedBy}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SoftLilacText
+                            imageVector = if (milestone.isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = if (milestone.isLiked) "Unlike milestone" else "Like milestone",
+                            tint = if (milestone.isLiked) appTheme.highlight else appTheme.textSecondary.copy(alpha = 0.8f),
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -506,16 +599,21 @@ private fun MiniVoiceNotePlayer(
     playbackState: VoicePlaybackState,
     onTogglePlayPause: () -> Unit
 ) {
+    val appTheme = LocalUsAppTheme.current
     val isThisActive = playbackState.activePath == voicePath
     val isPlaying = isThisActive && playbackState.isPlaying
-    val totalMs = if (isThisActive && playbackState.durationMs > 0L) playbackState.durationMs else savedDurationMs.coerceAtLeast(1000L)
+    val totalMs = if (isThisActive && playbackState.durationMs > 0L) {
+        playbackState.durationMs
+    } else {
+        savedDurationMs.coerceAtLeast(1000L)
+    }
     val posMs = if (isThisActive) playbackState.positionMs else 0L
     val progress = (posMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = RoyalAmethystSurfaceHigh,
-        border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f)),
+        color = appTheme.surfaceHigh,
+        border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.5f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("voice_note_player")
@@ -528,17 +626,17 @@ private fun MiniVoiceNotePlayer(
             Surface(
                 onClick = onTogglePlayPause,
                 shape = CircleShape,
-                color = OrchidPrimary,
+                color = appTheme.primary,
                 modifier = Modifier
-                    .size(40.dp)
                     .minimumInteractiveComponentSize()
+                    .size(48.dp)
                     .testTag("voice_play_pause_button")
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (isPlaying) "Pause voice note" else "Play voice note",
-                        tint = CrispWhiteText,
+                        tint = appTheme.textPrimary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -560,26 +658,26 @@ private fun MiniVoiceNotePlayer(
                         Icon(
                             imageVector = Icons.Filled.GraphicEq,
                             contentDescription = null,
-                            tint = LavenderPinkHighlight,
+                            tint = appTheme.highlight,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = "Voice Note",
                             style = MaterialTheme.typography.labelMedium,
-                            color = CrispWhiteText
+                            color = appTheme.textPrimary
                         )
                     }
                     Text(
                         text = "${formatDuration(posMs)} / ${formatDuration(totalMs)}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = SoftLilacText
+                        color = appTheme.textSecondary
                     )
                 }
 
                 LinearProgressIndicator(
                     progress = { progress },
-                    color = LavenderPinkHighlight,
-                    trackColor = RoyalVelvetBackground,
+                    color = appTheme.highlight,
+                    trackColor = appTheme.background,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(5.dp)
@@ -612,6 +710,7 @@ private fun AddMajorMomentBottomSheet(
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val appTheme = LocalUsAppTheme.current
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var title by remember { mutableStateOf("") }
@@ -655,8 +754,8 @@ private fun AddMajorMomentBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = RoyalAmethystSurface,
-        contentColor = CrispWhiteText
+        containerColor = appTheme.surface,
+        contentColor = appTheme.textPrimary
     ) {
         Column(
             modifier = Modifier
@@ -670,12 +769,12 @@ private fun AddMajorMomentBottomSheet(
             Text(
                 text = "Add Major Moment",
                 style = MaterialTheme.typography.headlineMedium,
-                color = CrispWhiteText
+                color = appTheme.textPrimary
             )
             Text(
                 text = "Log a milestone, photo, or voice note together",
                 style = MaterialTheme.typography.bodySmall,
-                color = SoftLilacText
+                color = appTheme.textSecondary
             )
 
             OutlinedTextField(
@@ -695,7 +794,7 @@ private fun AddMajorMomentBottomSheet(
                 Text(
                     text = "Category",
                     style = MaterialTheme.typography.labelLarge,
-                    color = SoftLilacText
+                    color = appTheme.textSecondary
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -708,16 +807,16 @@ private fun AddMajorMomentBottomSheet(
                             onClick = { selectedCategory = cat },
                             label = { Text(cat) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = RoyalVioletContainer,
-                                selectedLabelColor = LavenderPinkHighlight,
-                                containerColor = RoyalAmethystSurfaceHigh,
-                                labelColor = SoftLilacText
+                                selectedContainerColor = appTheme.container,
+                                selectedLabelColor = appTheme.highlight,
+                                containerColor = appTheme.surfaceHigh,
+                                labelColor = appTheme.textSecondary
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = isSelected,
-                                borderColor = RoyalOutline,
-                                selectedBorderColor = ElectricLavender
+                                borderColor = appTheme.outline,
+                                selectedBorderColor = appTheme.glowBorder
                             ),
                             modifier = Modifier.testTag("category_chip_$cat")
                         )
@@ -729,7 +828,7 @@ private fun AddMajorMomentBottomSheet(
                 Text(
                     text = "Added By",
                     style = MaterialTheme.typography.labelLarge,
-                    color = SoftLilacText
+                    color = appTheme.textSecondary
                 )
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     listOf("Rick", "Lizz").forEachIndexed { index, person ->
@@ -738,17 +837,13 @@ private fun AddMajorMomentBottomSheet(
                             onClick = { addedBy = person },
                             shape = SegmentedButtonDefaults.itemShape(index = index, count = 2),
                             colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = RoyalVioletContainer,
-                                activeContentColor = LavenderPinkHighlight,
-                                inactiveContainerColor = RoyalAmethystSurfaceHigh,
-                                inactiveContentColor = SoftLilacText
+                                activeContainerColor = appTheme.container,
+                                activeContentColor = appTheme.highlight,
+                                inactiveContainerColor = appTheme.surfaceHigh,
+                                inactiveContentColor = appTheme.textSecondary
                             ),
                             icon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Person,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                SenderAvatar(sender = person, size = 18.dp)
                             },
                             modifier = Modifier.testTag("added_by_$person")
                         ) {
@@ -768,7 +863,7 @@ private fun AddMajorMomentBottomSheet(
                         Icon(
                             imageVector = Icons.Filled.CalendarToday,
                             contentDescription = "Pick date",
-                            tint = LavenderPinkHighlight
+                            tint = appTheme.highlight
                         )
                     }
                 },
@@ -808,7 +903,7 @@ private fun AddMajorMomentBottomSheet(
                     Surface(
                         onClick = { selectedImageUri = null },
                         shape = CircleShape,
-                        color = RoyalVelvetBackground.copy(alpha = 0.85f),
+                        color = appTheme.background.copy(alpha = 0.85f),
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(8.dp)
@@ -817,7 +912,7 @@ private fun AddMajorMomentBottomSheet(
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Remove photo",
-                            tint = CrispWhiteText,
+                            tint = appTheme.textPrimary,
                             modifier = Modifier.padding(6.dp)
                         )
                     }
@@ -829,7 +924,7 @@ private fun AddMajorMomentBottomSheet(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
-                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.6f)),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -839,11 +934,11 @@ private fun AddMajorMomentBottomSheet(
                     Icon(
                         imageVector = Icons.Filled.AddPhotoAlternate,
                         contentDescription = "Add photo from gallery",
-                        tint = LavenderPinkHighlight,
+                        tint = appTheme.highlight,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Add Photo from Gallery (Optional)", color = LavenderPinkHighlight)
+                    Text("Add Photo from Gallery (Optional)", color = appTheme.highlight)
                 }
             }
 
@@ -872,7 +967,7 @@ private fun AddMajorMomentBottomSheet(
                             Text(
                                 text = "Recording • ${formatDuration(recordingElapsedMs)}",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = CrispWhiteText
+                                color = appTheme.textPrimary
                             )
                         }
                         Button(
@@ -885,7 +980,7 @@ private fun AddMajorMomentBottomSheet(
                             },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ErrorBlush,
-                                contentColor = RoyalVelvetBackground
+                                contentColor = appTheme.background
                             ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.testTag("stop_voice_recording_button")
@@ -930,7 +1025,7 @@ private fun AddMajorMomentBottomSheet(
                             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     },
-                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.6f)),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -940,11 +1035,11 @@ private fun AddMajorMomentBottomSheet(
                     Icon(
                         imageVector = Icons.Filled.Mic,
                         contentDescription = "Record Voice Note",
-                        tint = LavenderPinkHighlight,
+                        tint = appTheme.highlight,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Record Voice Note (Optional)", color = LavenderPinkHighlight)
+                    Text("Record Voice Note (Optional)", color = appTheme.highlight)
                 }
             }
 
@@ -971,8 +1066,8 @@ private fun AddMajorMomentBottomSheet(
                 },
                 enabled = title.isNotBlank() && storyNote.isNotBlank() && !isRecordingVoice,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = OrchidPrimary,
-                    contentColor = CrispWhiteText
+                    containerColor = appTheme.primary,
+                    contentColor = appTheme.textPrimary
                 ),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
@@ -1006,12 +1101,12 @@ private fun AddMajorMomentBottomSheet(
                         showDatePicker = false
                     }
                 ) {
-                    Text("Use Date", color = LavenderPinkHighlight)
+                    Text("Use Date", color = appTheme.highlight)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDatePicker = false }) {
-                    Text("Cancel", color = SoftLilacText)
+                    Text("Cancel", color = appTheme.textSecondary)
                 }
             }
         ) {

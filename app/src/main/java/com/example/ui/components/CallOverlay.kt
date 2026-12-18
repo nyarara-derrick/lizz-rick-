@@ -17,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,14 +35,18 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,13 +70,8 @@ import androidx.core.content.ContextCompat
 import com.example.data.remote.CallSessionState
 import com.example.rtc.AgoraEngineUiState
 import com.example.ui.theme.CrispWhiteText
-import com.example.ui.theme.ElectricLavender
 import com.example.ui.theme.ErrorBlush
-import com.example.ui.theme.LavenderPinkHighlight
-import com.example.ui.theme.OrchidPrimary
-import com.example.ui.theme.RoyalAmethystSurface
-import com.example.ui.theme.RoyalVelvetBackground
-import com.example.ui.theme.SoftLilacText
+import com.example.ui.theme.LocalUsAppTheme
 import com.example.ui.theme.SoftSuccess
 import java.util.Locale
 
@@ -81,6 +81,9 @@ fun CallOverlay(
     agoraState: AgoraEngineUiState,
     activeSender: String,
     localOutgoingCallId: String? = null,
+    isMinimized: Boolean = false,
+    onMinimizeCall: () -> Unit = {},
+    onMessageBack: () -> Unit = onMinimizeCall,
     onAcceptCall: () -> Unit,
     onDeclineOrEndCall: () -> Unit,
     onToggleMute: () -> Unit,
@@ -91,8 +94,9 @@ fun CallOverlay(
 ) {
     val shouldShow = callSession.status == CallSessionState.STATUS_RINGING ||
         callSession.status == CallSessionState.STATUS_ACTIVE
-    if (!shouldShow) return
+    if (!shouldShow || isMinimized) return
 
+    val appTheme = LocalUsAppTheme.current
     val context = LocalContext.current
     val isVideo = callSession.callType == CallSessionState.CALL_TYPE_VIDEO
     val isOutgoingFromThisDevice = !localOutgoingCallId.isNullOrBlank() &&
@@ -101,6 +105,8 @@ fun CallOverlay(
         !isOutgoingFromThisDevice &&
         (localOutgoingCallId != null || callSession.caller != activeSender || callSession.callId.isNotBlank())
     val partnerName = if (callSession.caller == activeSender) callSession.callee else callSession.caller
+    val displaySubject = if (isIncomingRinging) callSession.caller else partnerName
+    val isLizzSubject = displaySubject.equals("Lizz", ignoreCase = true)
 
     var permissionWarning by remember { mutableStateOf<String?>(null) }
 
@@ -144,19 +150,23 @@ fun CallOverlay(
     val pulseTransition = rememberInfiniteTransition(label = "call_pulse")
     val pulseScale by pulseTransition.animateFloat(
         initialValue = 0.94f,
-        targetValue = 1.08f,
+        targetValue = 1.09f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = FastOutSlowInEasing),
+            animation = tween(1050, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse_scale"
     )
 
     Dialog(
-        onDismissRequest = {},
+        onDismissRequest = {
+            if (!isIncomingRinging) {
+                onMinimizeCall()
+            }
+        },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            dismissOnBackPress = false,
+            dismissOnBackPress = !isIncomingRinging,
             dismissOnClickOutside = false
         )
     ) {
@@ -165,7 +175,12 @@ fun CallOverlay(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFF1E0B38), RoyalVelvetBackground)
+                        listOf(
+                            appTheme.background,
+                            appTheme.backgroundMid,
+                            appTheme.container.copy(alpha = 0.38f),
+                            appTheme.background
+                        )
                     )
                 )
                 .safeDrawingPadding()
@@ -193,21 +208,14 @@ fun CallOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(110.dp)
-                                .scale(pulseScale)
-                                .clip(CircleShape)
-                                .background(RoyalAmethystSurface)
-                                .border(2.dp, OrchidPrimary, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            ButterflyMark(modifier = Modifier.size(56.dp), animated = true)
-                        }
+                        GlowingCallAvatarHero(
+                            isLizz = isLizzSubject,
+                            pulseScale = pulseScale
+                        )
                         Text(
                             text = partnerName,
                             style = MaterialTheme.typography.headlineMedium,
-                            color = CrispWhiteText,
+                            color = appTheme.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
@@ -217,7 +225,7 @@ fun CallOverlay(
                                 "Waiting for $partnerName's video..."
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = SoftLilacText
+                            color = appTheme.textSecondary
                         )
                     }
                 }
@@ -226,12 +234,12 @@ fun CallOverlay(
                 if (agoraState.isSdkConfigured) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.5.dp, LavenderPinkHighlight),
+                        border = BorderStroke(1.5.dp, appTheme.highlight),
                         color = Color.Black,
                         shadowElevation = 10.dp,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 18.dp, end = 16.dp)
+                            .padding(top = 74.dp, end = 16.dp)
                             .size(width = 112.dp, height = 156.dp)
                     ) {
                         AndroidView(
@@ -245,7 +253,7 @@ fun CallOverlay(
                     }
                 }
             } else {
-                // Audio Call or Incoming Call Screen
+                // Audio Call or Incoming Call Screen with glowing concentric pulse rings
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
@@ -253,65 +261,140 @@ fun CallOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(136.dp)
-                            .scale(pulseScale)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(OrchidPrimary.copy(alpha = 0.55f), RoyalAmethystSurface)
-                                )
-                            )
-                            .border(2.dp, LavenderPinkHighlight, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ButterflyMark(
-                            modifier = Modifier.size(66.dp),
-                            animated = true,
-                            wingColor = ElectricLavender,
-                            highlightColor = LavenderPinkHighlight
-                        )
-                    }
+                    GlowingCallAvatarHero(
+                        isLizz = isLizzSubject,
+                        pulseScale = pulseScale
+                    )
 
                     Text(
-                        text = if (isIncomingRinging) callSession.caller else partnerName,
+                        text = displaySubject,
                         style = MaterialTheme.typography.headlineLarge,
-                        color = CrispWhiteText,
+                        color = appTheme.textPrimary,
                         fontWeight = FontWeight.Bold
                     )
 
                     Text(
                         text = when {
-                            isIncomingRinging -> "Incoming ${if (isVideo) "Video" else "Voice"} Call"
+                            isIncomingRinging -> "Incoming ${if (isVideo) "Video" else "Voice"} Call..."
                             callSession.status == CallSessionState.STATUS_RINGING ->
                                 "Calling $partnerName..."
                             else -> formatCallSeconds(agoraState.elapsedSeconds)
                         },
                         style = MaterialTheme.typography.titleMedium,
-                        color = LavenderPinkHighlight
+                        color = appTheme.highlight
                     )
+
+                    if (isIncomingRinging) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(top = 6.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onMessageBack,
+                                border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.55f)),
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("call_message_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Forum,
+                                    contentDescription = null,
+                                    tint = appTheme.highlight,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Message Back",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = appTheme.textPrimary
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onDeclineOrEndCall,
+                                border = BorderStroke(1.dp, appTheme.outline),
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("call_decline_voice_note_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Mic,
+                                    contentDescription = null,
+                                    tint = appTheme.secondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Decline with Voice Note",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = appTheme.textSecondary
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            // Top Call Info & Agora Configuration/Permission Notice
+            // Top Call Info, Minimize / Back to App Action & Notice
             Column(
                 modifier = Modifier
-                    .align(Alignment.TopStart)
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = RoyalAmethystSurface.copy(alpha = 0.85f),
-                    border = BorderStroke(1.dp, OrchidPrimary.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (isVideo) "Video Call • Us" else "Voice Call • Us",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = CrispWhiteText,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = appTheme.surface.copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.6f))
+                    ) {
+                        Text(
+                            text = if (isVideo) "Video Call • Us" else "Voice Call • Us",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = appTheme.textPrimary,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+
+                    if (!isIncomingRinging) {
+                        Surface(
+                            onClick = onMinimizeCall,
+                            shape = RoundedCornerShape(999.dp),
+                            color = appTheme.surface.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, appTheme.highlight.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("call_minimize_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "Minimize call and return to app",
+                                    tint = appTheme.highlight,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Back to App",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = appTheme.textPrimary
+                                )
+                            }
+                        }
+                    }
                 }
 
                 val notice = permissionWarning ?: agoraState.statusMessage
@@ -319,10 +402,10 @@ fun CallOverlay(
                 if (!notice.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isErrorNotice) Color(0xE6581228) else Color(0xCC23113D),
+                        color = if (isErrorNotice) Color(0xE6581228) else appTheme.surface.copy(alpha = 0.9f),
                         border = BorderStroke(
                             1.dp,
-                            if (isErrorNotice) ErrorBlush else ElectricLavender.copy(alpha = 0.5f)
+                            if (isErrorNotice) ErrorBlush else appTheme.glowBorder.copy(alpha = 0.55f)
                         ),
                         modifier = Modifier
                             .fillMaxWidth(0.84f)
@@ -341,8 +424,8 @@ fun CallOverlay(
             // Bottom Call Control Bar
             Surface(
                 shape = RoundedCornerShape(28.dp),
-                color = RoyalAmethystSurface.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, OrchidPrimary.copy(alpha = 0.45f)),
+                color = appTheme.surface.copy(alpha = 0.94f),
+                border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 20.dp, vertical = 24.dp)
@@ -359,6 +442,7 @@ fun CallOverlay(
                             IconButton(
                                 onClick = onDeclineOrEndCall,
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .size(62.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFFDC2626))
@@ -383,6 +467,7 @@ fun CallOverlay(
                             IconButton(
                                 onClick = { handleAcceptTap() },
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .size(62.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFF16A34A))
@@ -445,6 +530,7 @@ fun CallOverlay(
                             IconButton(
                                 onClick = onDeclineOrEndCall,
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .size(54.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFFDC2626))
@@ -472,6 +558,66 @@ fun CallOverlay(
 }
 
 @Composable
+private fun GlowingCallAvatarHero(
+    isLizz: Boolean,
+    pulseScale: Float
+) {
+    val appTheme = LocalUsAppTheme.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(182.dp)
+    ) {
+        // Outer concentric halo ring
+        Box(
+            modifier = Modifier
+                .size(172.dp)
+                .scale(pulseScale)
+                .clip(CircleShape)
+                .border(1.5.dp, appTheme.glowBorder.copy(alpha = 0.28f), CircleShape)
+        )
+        // Middle concentric halo ring
+        Box(
+            modifier = Modifier
+                .size(148.dp)
+                .scale((pulseScale + 1f) / 2f)
+                .clip(CircleShape)
+                .border(1.5.dp, appTheme.highlight.copy(alpha = 0.42f), CircleShape)
+        )
+        // Core glowing medallion
+        Box(
+            modifier = Modifier
+                .size(124.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        listOf(
+                            appTheme.primary.copy(alpha = 0.48f),
+                            appTheme.surface
+                        )
+                    )
+                )
+                .border(2.dp, appTheme.highlight, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isLizz) {
+                ButterflyMark(
+                    modifier = Modifier.size(62.dp),
+                    animated = true,
+                    wingColor = appTheme.primary,
+                    highlightColor = appTheme.highlight
+                )
+            } else {
+                CatEmblem(
+                    modifier = Modifier.size(64.dp),
+                    coatColor = appTheme.secondary,
+                    highlightColor = appTheme.highlight
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun CallControlButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
@@ -479,26 +625,28 @@ private fun CallControlButton(
     testTag: String,
     onClick: () -> Unit
 ) {
+    val appTheme = LocalUsAppTheme.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         IconButton(
             onClick = onClick,
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .size(52.dp)
                 .clip(CircleShape)
-                .background(if (active) OrchidPrimary else Color(0xFF381A63))
+                .background(if (active) appTheme.primary else appTheme.surfaceHigh)
                 .testTag(testTag)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = CrispWhiteText
+                tint = appTheme.textPrimary
             )
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = SoftLilacText
+            color = appTheme.textSecondary
         )
     }
 }

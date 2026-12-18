@@ -1,39 +1,41 @@
 package com.example.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.dp
 
-private val UsRoyalPurpleColorScheme = darkColorScheme(
-    primary = OrchidPrimary,
-    onPrimary = CrispWhiteText,
-    primaryContainer = RoyalVioletContainer,
-    onPrimaryContainer = LavenderPinkHighlight,
-    secondary = ElectricLavender,
-    onSecondary = RoyalVelvetBackground,
-    secondaryContainer = RoyalAmethystSurfaceHigh,
-    onSecondaryContainer = SoftLilacText,
-    tertiary = LavenderPinkHighlight,
-    onTertiary = RoyalVelvetBackground,
-    tertiaryContainer = RoyalAmethystSurfaceHighest,
-    onTertiaryContainer = CrispWhiteText,
-    background = RoyalVelvetBackground,
-    onBackground = CrispWhiteText,
-    surface = RoyalAmethystSurface,
-    onSurface = CrispWhiteText,
-    surfaceVariant = RoyalAmethystSurfaceHigh,
-    onSurfaceVariant = SoftLilacText,
-    surfaceContainerLowest = RoyalVelvetBackground,
-    surfaceContainerLow = RoyalAmethystSurface,
-    surfaceContainer = RoyalAmethystSurfaceHigh,
-    surfaceContainerHigh = RoyalAmethystSurfaceHighest,
-    outline = RoyalOutline,
-    outlineVariant = RoyalVioletContainer,
+private fun buildColorScheme(spec: UsAppThemeSpec): ColorScheme = darkColorScheme(
+    primary = spec.primary,
+    onPrimary = spec.textPrimary,
+    primaryContainer = spec.container,
+    onPrimaryContainer = spec.highlight,
+    secondary = spec.secondary,
+    onSecondary = spec.background,
+    secondaryContainer = spec.surfaceHigh,
+    onSecondaryContainer = spec.textSecondary,
+    tertiary = spec.highlight,
+    onTertiary = spec.background,
+    tertiaryContainer = spec.surfaceHighest,
+    onTertiaryContainer = spec.textPrimary,
+    background = spec.background,
+    onBackground = spec.textPrimary,
+    surface = spec.surface,
+    onSurface = spec.textPrimary,
+    surfaceVariant = spec.surfaceHigh,
+    onSurfaceVariant = spec.textSecondary,
+    surfaceContainerLowest = spec.background,
+    surfaceContainerLow = spec.surface,
+    surfaceContainer = spec.surfaceHigh,
+    surfaceContainerHigh = spec.surfaceHighest,
+    outline = spec.outline,
+    outlineVariant = spec.container,
     error = ErrorBlush,
-    onError = RoyalVelvetBackground
+    onError = spec.background
 )
 
 val UsShapes = Shapes(
@@ -46,12 +48,16 @@ val UsShapes = Shapes(
 
 @Composable
 fun UsTheme(
+    themeId: String = UsAppThemes.MidnightViolet.id,
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = UsRoyalPurpleColorScheme,
-        typography = UsTypography,
-        shapes = UsShapes,
-        content = content
-    )
+    val spec = UsAppThemes.byId(themeId)
+    CompositionLocalProvider(LocalUsAppTheme provides spec) {
+        MaterialTheme(
+            colorScheme = buildColorScheme(spec),
+            typography = UsTypography,
+            shapes = UsShapes,
+            content = content
+        )
+    }
 }

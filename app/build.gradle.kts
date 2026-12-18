@@ -17,8 +17,13 @@ android {
     applicationId = "com.aistudio.uslove.rlxmva"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.1"
+    val resolvedVersionCode = (
+      System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+        ?: (project.findProperty("GITHUB_RUN_NUMBER") as? String)?.toIntOrNull()
+        ?: 1
+      ).coerceAtLeast(1)
+    versionCode = resolvedVersionCode
+    versionName = "1.0.$resolvedVersionCode"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -65,6 +70,18 @@ android {
       .replace("\\", "\\\\")
       .replace("\"", "\\\"")
     buildConfigField("String", "AGORA_APP_CERTIFICATE", "\"$rawAppCert\"")
+
+    val rawGithubRepo = (
+      System.getenv("GITHUB_REPOSITORY")?.takeIf { it.isNotBlank() }
+        ?: (project.findProperty("GITHUB_REPOSITORY") as? String)?.takeIf { it.isNotBlank() }
+        ?: envProps.getProperty("GITHUB_REPOSITORY")?.takeIf { it.isNotBlank() }
+        ?: ""
+      )
+      .trim()
+      .removeSurrounding("\"")
+      .replace("\\", "\\\\")
+      .replace("\"", "\\\"")
+    buildConfigField("String", "GITHUB_REPO", "\"$rawGithubRepo\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -124,6 +141,7 @@ secrets {
   ignoreList.add("AGORA_APP_ID")
   ignoreList.add("AGORA_TEMP_TOKEN")
   ignoreList.add("AGORA_APP_CERTIFICATE")
+  ignoreList.add("GITHUB_REPOSITORY")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -160,6 +178,11 @@ dependencies {
   // implementation(libs.firebase.storage)
   implementation(libs.agora.full.sdk)
   implementation(libs.agora.authentication)
+  implementation(libs.media3.transformer)
+  implementation(libs.media3.effect)
+  implementation(libs.media3.common)
+  implementation(libs.media3.exoplayer)
+  implementation(libs.media3.ui)
 
   // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google
   // Sign-In via Credential Manager:

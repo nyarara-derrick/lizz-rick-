@@ -1,10 +1,15 @@
 package com.example.rtc
 
+import android.Manifest
+import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
 import android.util.Log
 import android.view.SurfaceView
 import android.widget.FrameLayout
+import androidx.core.content.ContextCompat
 import com.example.BuildConfig
+import com.example.UsApplication
 import io.agora.rtc2.ChannelMediaOptions
 import io.agora.rtc2.Constants
 import io.agora.rtc2.IRtcEngineEventHandler
@@ -40,8 +45,17 @@ class AgoraCallManager(
 ) {
     companion object {
         private const val TAG = "AgoraCallManager"
+        private const val ERR_MISSING_PERMISSION = -3
+
+        internal fun resolveSafeAppContext(context: Context): Context {
+            return (context as? Application)
+                ?: context.applicationContext
+                ?: UsApplication.appContextOrNull()
+                ?: UsApplication.ensureInitialized(context)
+        }
     }
 
+    private val safeAppContext: Context by lazy { resolveSafeAppContext(context) }
     private var rtcEngine: RtcEngine? = null
     private var timerJob: Job? = null
 
@@ -83,6 +97,17 @@ class AgoraCallManager(
 
     private val eventHandler = object : IRtcEngineEventHandler() {
         override fun onJoinChannelSuccess(channel: String?, uid: Int, elapsed: Int) {
+            runCatching {
+                rtcEngine?.muteLocalAudioStream(_state.value.isMuted)
+                rtcEngine?.setEnableSpeakerphone(_state.value.isSpeakerOn)
+            }
+            val isVideo = _state.value.isVideoMode
+            OngoingCallService.startOrUpdate(
+                context = safeAppContext,
+                peerName = "Partner",
+                isVideo = isVideo,
+                statusLabel = if (isVideo) "Ongoing video call • Tap to return" else "Ongoing voice call • Tap to return"
+            )
             _state.value = _state.value.copy(
                 isInChannel = true,
                 lastErrorCode = null,
@@ -135,8 +160,11 @@ class AgoraCallManager(
         if (!isConfigured) return null
         rtcEngine?.let { return it }
         return runCatching {
+            val engineContext = resolveSafeAppContext(safeAppContext).let { candidate ->
+                if (candidate.applicationContext != null) candidate else UsApplication.ensureInitialized(candidate)
+            }
             val config = RtcEngineConfig().apply {
-                mContext = context.applicationContext
+                mContext = engineContext
                 mAppId = appId
                 mEventHandler = eventHandler
             }
@@ -150,6 +178,19 @@ class AgoraCallManager(
                 statusMessage = "Agora init failed: ${ex.localizedMessage ?: ex.javaClass.simpleName}"
             )
         }.getOrNull()
+    }
+
+    fun hasRequiredCallPermissions(isVideo: Boolean): Boolean {
+        val hasMic = ContextCompat.checkSelfPermission(
+            safeAppContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) return false
+        if (!isVideo) return true
+        return ContextCompat.checkSelfPermission(
+            safeAppContext,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     fun joinCall(channelName: String, isVideo: Boolean) {
@@ -171,8 +212,26 @@ class AgoraCallManager(
             is AgoraJoinTokenResolution.Failed -> null
         }
 
-        val initialErrorCode: Int? = if (tokenResolution is AgoraJoinTokenResolution.Failed) -2 else null
+        val hasMicPermission = ContextCompat.checkSelfPermission(
+            safeAppContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCameraPermission = !isVideo || ContextCompat.checkSelfPermission(
+            safeAppContext,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        val permissionsGranted = hasMicPermission && hasCameraPermission
+
+        val initialErrorCode: Int? = when {
+            !permissionsGranted -> ERR_MISSING_PERMISSION
+            tokenResolution is AgoraJoinTokenResolution.Failed -> -2
+            else -> null
+        }
         val initialNotice: String? = when {
+            !hasMicPermission ->
+                "Microphone permission is required for voice & video calls. Allow Mic in Android settings."
+            !hasCameraPermission ->
+                "Camera permission is required for video calls. Allow Camera in Android settings."
             !isConfigured ->
                 "Signaling active • Add AGORA_APP_ID in Secrets / .env to stream live voice & video"
             tokenResolution is AgoraJoinTokenResolution.Failed ->
@@ -180,17 +239,31 @@ class AgoraCallManager(
             else -> null
         }
 
+        val speakerDefault = true
+
         _state.value = AgoraEngineUiState(
             isSdkConfigured = isConfigured,
             hasAppCertificate = hasCertificate,
             isInChannel = false,
             isVideoMode = isVideo,
             isMuted = false,
-            isSpeakerOn = isVideo,
+            isSpeakerOn = speakerDefault,
             remoteUid = null,
             elapsedSeconds = 0L,
             lastErrorCode = initialErrorCode,
             statusMessage = initialNotice
+        )
+
+        if (!permissionsGranted) {
+            OngoingCallService.stop(safeAppContext)
+            return
+        }
+
+        OngoingCallService.startOrUpdate(
+            context = safeAppContext,
+            peerName = "Partner",
+            isVideo = isVideo,
+            statusLabel = if (isVideo) "Ongoing video call • Tap to return" else "Ongoing voice call • Tap to return"
         )
 
         val engine = ensureEngine() ?: run {
@@ -200,14 +273,16 @@ class AgoraCallManager(
 
         runCatching {
             engine.enableAudio()
+            engine.enableLocalAudio(true)
+            engine.muteLocalAudioStream(false)
             if (isVideo) {
                 engine.enableVideo()
                 engine.startPreview()
             } else {
                 engine.disableVideo()
             }
-            engine.setDefaultAudioRoutetoSpeakerphone(isVideo)
-            engine.setEnableSpeakerphone(isVideo)
+            engine.setDefaultAudioRoutetoSpeakerphone(speakerDefault)
+            engine.setEnableSpeakerphone(speakerDefault)
 
             val options = ChannelMediaOptions().apply {
                 channelProfile = Constants.CHANNEL_PROFILE_COMMUNICATION
@@ -236,7 +311,8 @@ class AgoraCallManager(
     fun bindLocalVideo(container: FrameLayout) {
         val engine = rtcEngine ?: return
         runCatching {
-            val surface = SurfaceView(context).apply {
+            val viewContext = container.context ?: safeAppContext
+            val surface = SurfaceView(viewContext).apply {
                 setZOrderMediaOverlay(true)
             }
             container.removeAllViews()
@@ -251,7 +327,8 @@ class AgoraCallManager(
     fun bindRemoteVideo(uid: Int, container: FrameLayout) {
         val engine = rtcEngine ?: return
         runCatching {
-            val surface = SurfaceView(context)
+            val viewContext = container.context ?: safeAppContext
+            val surface = SurfaceView(viewContext)
             container.removeAllViews()
             container.addView(surface)
             engine.setupRemoteVideo(VideoCanvas(surface, VideoCanvas.RENDER_MODE_HIDDEN, uid))
@@ -280,11 +357,15 @@ class AgoraCallManager(
     fun leaveCall() {
         timerJob?.cancel()
         timerJob = null
+        OngoingCallService.stop(safeAppContext)
         runCatching {
             rtcEngine?.stopPreview()
             rtcEngine?.leaveChannel()
         }
-        _state.value = AgoraEngineUiState(isSdkConfigured = isConfigured)
+        _state.value = AgoraEngineUiState(
+            isSdkConfigured = isConfigured,
+            hasAppCertificate = hasCertificate
+        )
     }
 
     fun destroy() {

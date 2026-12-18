@@ -1,6 +1,7 @@
 package com.example
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -12,14 +13,21 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.audio.RecordedVoiceNote
+import com.example.data.local.ChatMessageEntity
 import com.example.data.local.EnvelopeEntity
 import com.example.data.local.StoryMilestoneEntity
 import com.example.data.local.TruthOrDarePromptEntity
 import com.example.data.local.UsDatabase
 import com.example.data.remote.TruthOrDareActiveState
+import com.example.ui.LoveAlbumSlide
 import com.example.ui.TimeUtils
+import com.example.ui.screens.ChatScreen
+import com.example.ui.screens.LoveAlbumScreen
 import com.example.ui.screens.OpenWhenScreen
+import com.example.ui.screens.OurStoryScreen
 import com.example.ui.screens.TruthOrDareScreen
+import com.example.ui.theme.ChatThemes
 import com.example.ui.theme.UsTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -27,6 +35,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import java.io.File
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -316,5 +325,227 @@ class FeatureSyncAndLockTest {
         repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
         assertEquals("dare", addedType)
         assertEquals("Send a purple heart selfie", addedText)
+    }
+
+    @Test
+    fun openWhen_voiceOnlyEnvelopePlaysVoiceAndAllowsLikeToggle() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val voiceFile = File(context.filesDir, "env_voice_test.m4a").apply {
+            writeBytes(ByteArray(1024) { 1 })
+        }
+        var likedEnvelopeId: Int? = null
+        val voiceEnvelope = EnvelopeEntity(
+            id = 11,
+            remoteId = "env_voice_11",
+            title = "Open when you miss my laugh",
+            content = "",
+            voiceNotePath = voiceFile.absolutePath,
+            voiceDurationMs = 4500L,
+            isLiked = false,
+            isOpened = false
+        )
+
+        composeRule.setContent {
+            UsTheme {
+                OpenWhenScreen(
+                    envelopes = listOf(voiceEnvelope),
+                    nowMillis = 1_700_000_500_000L,
+                    onEnvelopeOpened = {},
+                    onToggleEnvelopeLike = { likedEnvelopeId = it },
+                    onUpdateEnvelope = {},
+                    contentPadding = PaddingValues(0.dp)
+                )
+            }
+        }
+
+        // Toggle like right on the card
+        composeRule.onNodeWithTag("like_envelope_11").performClick()
+        assertEquals(11, likedEnvelopeId)
+
+        // Open envelope -> displays inline voice player even without text content
+        composeRule.onNodeWithTag("envelope_card_11").performClick()
+        composeRule.waitUntil(timeoutMillis = 3000L) {
+            composeRule.onAllNodesWithTag("envelope_voice_player").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("envelope_voice_player").assertIsDisplayed()
+        composeRule.onNodeWithTag("envelope_voice_play_button").assertIsDisplayed()
+        voiceFile.delete()
+    }
+
+    @Test
+    fun openWhen_allowsSavingVoiceOnlyEnvelope() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val voiceFile = File(context.filesDir, "env_recorded.m4a").apply {
+            writeBytes(ByteArray(1024) { 2 })
+        }
+        var savedTitle = ""
+        var savedVoicePath: String? = null
+
+        composeRule.setContent {
+            UsTheme {
+                OpenWhenScreen(
+                    envelopes = emptyList(),
+                    nowMillis = 1_700_000_500_000L,
+                    autoCompletedVoiceNote = RecordedVoiceNote(
+                        filePath = voiceFile.absolutePath,
+                        durationMs = 5000L
+                    ),
+                    onEnvelopeOpened = {},
+                    onAddEnvelopeWithVoice = { title, _, _, path, _ ->
+                        savedTitle = title
+                        savedVoicePath = path
+                    },
+                    onUpdateEnvelope = {},
+                    contentPadding = PaddingValues(0.dp)
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("add_envelope_fab").performClick()
+        composeRule.waitUntil(timeoutMillis = 3000L) {
+            composeRule.onAllNodesWithTag("creator_envelope_title_input").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("creator_envelope_title_input").performTextInput("Voice Letter")
+        composeRule.onNodeWithTag("creator_save_envelope_button").performClick()
+
+        assertEquals("Voice Letter", savedTitle)
+        assertEquals(voiceFile.absolutePath, savedVoicePath)
+        voiceFile.delete()
+    }
+
+    @Test
+    fun ourStory_and_loveAlbum_allowHeartLikeToggles() {
+        var likedMilestoneId: Int? = null
+        var likedAlbumKey: String? = null
+        val milestone = StoryMilestoneEntity(
+            id = 5,
+            remoteId = "ms_5",
+            title = "First Coffee",
+            dateLabel = "Dec 3, 2026",
+            storyNote = "Unforgettable",
+            isLiked = false
+        )
+        val slide = LoveAlbumSlide(
+            key = "album_7",
+            imageUri = "file:///nonexistent.jpg",
+            caption = "Us",
+            dateLabel = "Dec 4, 2026",
+            albumPhotoId = 7,
+            isLiked = false
+        )
+
+        composeRule.setContent {
+            UsTheme {
+                androidx.compose.foundation.layout.Column {
+                    OurStoryScreen(
+                        milestones = listOf(milestone),
+                        voicePlaybackState = com.example.audio.VoicePlaybackState(),
+                        isRecordingVoice = false,
+                        recordingElapsedMs = 0L,
+                        onStartVoiceRecording = { false },
+                        onStopVoiceRecording = { null },
+                        onCancelVoiceRecording = {},
+                        onToggleVoicePlayback = { _, _ -> },
+                        onAddMilestone = { _, _, _, _, _, _, _, _, _ -> },
+                        onDeleteMilestone = {},
+                        onToggleMilestoneLike = { likedMilestoneId = it },
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    LoveAlbumScreen(
+                        slides = listOf(slide),
+                        backgroundMusicPath = null,
+                        isMusicPlaying = false,
+                        onAddAlbumPhoto = { _, _, _ -> },
+                        onDeleteAlbumPhoto = {},
+                        onToggleSlideLike = { likedAlbumKey = it.key },
+                        onPickMusicUri = {},
+                        onUseBuiltInAmbientMusic = {},
+                        onStartSlideshowMusic = {},
+                        onToggleSlideshowMusic = {},
+                        onStopSlideshowMusic = {},
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("like_milestone_5").performClick()
+        assertEquals(5, likedMilestoneId)
+        composeRule.onNodeWithTag("like_album_album_7").performClick()
+        assertEquals("album_7", likedAlbumKey)
+    }
+
+    @Test
+    fun chatScreen_supportsMessageLikesAndIndividualDeletion() {
+        var toggledLikeId: Int? = null
+        var deletedMessageId: Int? = null
+        val msg1 = ChatMessageEntity(
+            id = 101,
+            remoteId = "msg_101",
+            sender = "Rick",
+            text = "Good morning love",
+            mediaType = "text",
+            isLiked = true,
+            likedBy = "Lizz",
+            likedAt = 1_700_000_000_000L,
+            timestamp = 1_700_000_000_000L
+        )
+        val msg2 = ChatMessageEntity(
+            id = 102,
+            remoteId = "msg_102",
+            sender = "Lizz",
+            text = "Miss you too",
+            mediaType = "text",
+            isLiked = false,
+            timestamp = 1_700_000_010_000L
+        )
+
+        composeRule.setContent {
+            UsTheme {
+                ChatScreen(
+                    messages = listOf(msg1, msg2),
+                    activeSender = "Rick",
+                    chatThemeId = ChatThemes.RoyalPurpleButterfly.id,
+                    voicePlaybackState = com.example.audio.VoicePlaybackState(),
+                    isRecordingVoice = false,
+                    recordingElapsedMs = 0L,
+                    chatMediaError = null,
+                    onSelectSender = {},
+                    onSelectTheme = {},
+                    onSendText = {},
+                    onSendImage = { _, _ -> },
+                    onSendVoice = { _, _ -> },
+                    onToggleMessageLike = { toggledLikeId = it },
+                    onDeleteMessage = { deletedMessageId = it },
+                    onStartVoiceRecording = { false },
+                    onStopVoiceRecording = { null },
+                    onCancelVoiceRecording = {},
+                    onToggleVoicePlayback = { _, _ -> },
+                    onStartCall = {},
+                    onClearChatMediaError = {},
+                    onClearVoicePlaybackError = {},
+                    contentPadding = PaddingValues(0.dp)
+                )
+            }
+        }
+
+        // Seen & liked badge shown on msg1
+        composeRule.onNodeWithTag("chat_liked_badge_101").assertIsDisplayed()
+        composeRule.onNodeWithText("Seen & liked by Lizz").assertIsDisplayed()
+
+        // Like toggle on msg2
+        composeRule.onNodeWithTag("chat_like_button_102").performClick()
+        assertEquals(102, toggledLikeId)
+
+        // Individual delete dialog removes msg1 only
+        composeRule.onNodeWithTag("chat_delete_button_101").performClick()
+        composeRule.waitUntil(timeoutMillis = 3000L) {
+            composeRule.onAllNodesWithTag("chat_delete_dialog").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("chat_delete_confirm_button").performClick()
+        assertEquals(101, deletedMessageId)
+        composeRule.onNodeWithText("Miss you too").assertIsDisplayed()
     }
 }

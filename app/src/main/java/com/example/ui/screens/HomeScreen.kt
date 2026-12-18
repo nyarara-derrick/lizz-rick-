@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -48,6 +52,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -56,8 +62,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FlightLand
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -95,18 +103,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.local.ChatMessageEntity
 import com.example.data.local.CountdownEntity
 import com.example.data.local.LoveNoteEntity
 import com.example.data.local.SeedData
@@ -117,18 +130,11 @@ import com.example.ui.TimeUtils
 import com.example.ui.components.AddLoveNoteSheet
 import com.example.ui.components.ButterflyDivider
 import com.example.ui.components.ButterflyMark
+import com.example.ui.components.CatEmblem
+import com.example.ui.components.ThemeSwitcherPill
 import com.example.ui.components.royalTextFieldColors
-import com.example.ui.theme.CrispWhiteText
-import com.example.ui.theme.ElectricLavender
 import com.example.ui.theme.ErrorBlush
-import com.example.ui.theme.LavenderPinkHighlight
-import com.example.ui.theme.OrchidPrimary
-import com.example.ui.theme.RoyalAmethystSurface
-import com.example.ui.theme.RoyalAmethystSurfaceHigh
-import com.example.ui.theme.RoyalOutline
-import com.example.ui.theme.RoyalVelvetBackground
-import com.example.ui.theme.RoyalVioletContainer
-import com.example.ui.theme.SoftLilacText
+import com.example.ui.theme.LocalUsAppTheme
 import com.example.ui.theme.SoftSuccess
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -137,6 +143,12 @@ import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.cos
 import kotlin.math.sin
+
+private val DailyPoems = listOf(
+    "Even across every mile and quiet night,\nYour voice is the warmth that makes dark skies bright.\nNo distance dims what our hearts already know—\nWith every beat, it's only you I choose and glow.",
+    "Like a butterfly resting softly on twilight air,\nEvery thought of you lingers gentle and rare.\nDecember first wrote our names in violet light,\nAnd every tomorrow feels safer in your sight.",
+    "When the world grows loud and the hours feel long,\nRemember my heart beats to your quiet song.\nUntil my arms hold you close again,\nYou are my favorite now and always then."
+)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -160,9 +172,17 @@ fun HomeScreen(
     onDeleteCountdown: (CountdownEntity) -> Unit,
     onOpenSettings: () -> Unit,
     onLongPressTitle: () -> Unit,
+    latestChatMessage: ChatMessageEntity? = null,
+    totalChatCount: Int = 0,
+    onOpenChat: () -> Unit = {},
+    onOpenTruthOrDare: () -> Unit = {},
+    onStartCall: (Boolean) -> Unit = {},
+    onOpenThemePicker: () -> Unit = {},
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier
 ) {
+    val appTheme = LocalUsAppTheme.current
+    val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val activeCountdown = remember(countdowns) {
         countdowns.firstOrNull { it.isSelected } ?: countdowns.firstOrNull()
@@ -182,6 +202,7 @@ fun HomeScreen(
     var editingCountdown by remember { mutableStateOf<CountdownEntity?>(null) }
     var showAddNoteSheet by remember { mutableStateOf(false) }
     var showFavoritesModal by remember { mutableStateOf(false) }
+    var isPoemLiked by remember { mutableStateOf(true) }
 
     var isJarBursting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -197,11 +218,11 @@ fun HomeScreen(
                 .fillMaxSize()
                 .widthIn(max = 620.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Header row with subtle Sync Status pill, fluttering purple butterflies & top-right Settings gear
+            // Header row: Sync Status, "Us" title, Chat & Settings
             Box(modifier = Modifier.fillMaxWidth()) {
                 SyncStatusPill(
                     syncStatus = syncStatus,
@@ -214,15 +235,16 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.Center,
                     modifier = Modifier.align(Alignment.Center)
                 ) {
-                    ButterflyMark(
-                        modifier = Modifier.size(24.dp),
-                        animated = true
+                    CatEmblem(
+                        modifier = Modifier.size(20.dp),
+                        coatColor = appTheme.secondary,
+                        highlightColor = appTheme.highlight
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 48.sp),
-                        color = CrispWhiteText,
+                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 36.sp),
+                        color = appTheme.textPrimary,
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
                             .combinedClickable(
@@ -232,101 +254,50 @@ fun HomeScreen(
                                     onLongPressTitle()
                                 }
                             )
-                            .padding(horizontal = 14.dp, vertical = 2.dp)
+                            .padding(horizontal = 10.dp, vertical = 0.dp)
                             .testTag("home_us_title")
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     ButterflyMark(
-                        modifier = Modifier.size(24.dp),
-                        animated = true
+                        modifier = Modifier.size(20.dp),
+                        animated = true,
+                        wingColor = appTheme.primary,
+                        highlightColor = appTheme.highlight
                     )
                 }
 
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .minimumInteractiveComponentSize()
-                        .testTag("home_settings_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Settings,
-                        contentDescription = "Settings, App Icon & Vault Backup",
-                        tint = LavenderPinkHighlight
-                    )
-                }
-            }
-
-            Text(
-                text = "Rick & Lizz",
-                style = MaterialTheme.typography.titleSmall,
-                color = ElectricLavender,
-                letterSpacing = 1.6.sp
-            )
-
-            // Relationship Counter Pill Badge
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = RoyalAmethystSurface.copy(alpha = 0.94f),
-                border = BorderStroke(1.dp, OrchidPrimary.copy(alpha = 0.45f)),
-                tonalElevation = 4.dp,
-                modifier = Modifier.testTag("relationship_counter_badge")
-            ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Favorite,
-                        contentDescription = null,
-                        tint = LavenderPinkHighlight,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.together_since_badge),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = CrispWhiteText
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = RoyalVioletContainer
+                    IconButton(
+                        onClick = onOpenChat,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("home_top_chat_button")
                     ) {
-                        val dayLabel = when (daysTogether) {
-                            0L -> "Day 1"
-                            1L -> "1 day"
-                            else -> "$daysTogether days"
-                        }
-                        Text(
-                            text = dayLabel,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = LavenderPinkHighlight,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        Icon(
+                            imageVector = Icons.Filled.Forum,
+                            contentDescription = "Open Private Chat",
+                            tint = appTheme.highlight
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("home_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = "Settings, App Icon & Vault Backup",
+                            tint = appTheme.highlight
                         )
                     }
                 }
             }
 
-            // Flexible Multi-Countdown Card
-            MultiCountdownCard(
-                countdowns = countdowns,
-                activeCountdown = activeCountdown,
-                countdownParts = countdownParts,
-                onSelectCountdown = onSelectCountdown,
-                onEditActiveClick = {
-                    editingCountdown = activeCountdown
-                    showCountdownEditor = true
-                },
-                onAddCountdownClick = {
-                    editingCountdown = null
-                    showCountdownEditor = true
-                }
-            )
-
-            // Written in the Stars Romantic Narrative Card
-            WrittenInTheStarsCard()
-
-            // Interactive 1,000-Note Non-Repeating Love Jar + Favorites + "+ Add Note"
+            // 1. "Our Love Jar" Centerpiece Card
             LoveJarSection(
                 isBursting = isJarBursting,
                 unreadNotesCount = unreadNotesCount,
@@ -346,7 +317,99 @@ fun HomeScreen(
                 onOpenFavoritesClick = { showFavoritesModal = true }
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            // 2. "Poem of the Day" Card ("For Lizz" styling)
+            PoemOfTheDayCard(
+                nowMillis = nowMillis,
+                isLiked = isPoemLiked,
+                onToggleLike = { isPoemLiked = !isPoemLiked }
+            )
+
+            // 3. Side-by-Side "Countdowns" Cards (Next Anniversary & Next Reunion)
+            SideBySideCountdownsRow(
+                countdowns = countdowns,
+                nowMillis = nowMillis,
+                onSelectAndEdit = { countdown ->
+                    onSelectCountdown(countdown.id)
+                    editingCountdown = countdown
+                    showCountdownEditor = true
+                }
+            )
+
+            // 4. "Our Days Together" Tracker Card
+            DaysTogetherTrackerCard(daysTogether = daysTogether)
+
+            // 5. Private DMs & Couple Play Quick Cards (kept crisp above the fold / scroll)
+            val quickAudioLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (granted) onStartCall(false) else onOpenChat()
+            }
+            val quickVideoLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) { results ->
+                val micOk = results[Manifest.permission.RECORD_AUDIO] == true
+                val camOk = results[Manifest.permission.CAMERA] == true
+                if (micOk && camOk) onStartCall(true) else onOpenChat()
+            }
+
+            PrivateChatQuickCard(
+                latestMessage = latestChatMessage,
+                totalChatCount = totalChatCount,
+                onOpenChat = onOpenChat,
+                onStartAudioCall = {
+                    val hasMic = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasMic) onStartCall(false) else quickAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                },
+                onStartVideoCall = {
+                    val hasMic = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    val hasCam = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasMic && hasCam) {
+                        onStartCall(true)
+                    } else {
+                        quickVideoLauncher.launch(
+                            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                        )
+                    }
+                }
+            )
+
+            TruthOrDareQuickCard(onOpenTruthOrDare = onOpenTruthOrDare)
+
+            // Full Active Reunion Countdown Detail Card
+            MultiCountdownCard(
+                countdowns = countdowns,
+                activeCountdown = activeCountdown,
+                countdownParts = countdownParts,
+                onSelectCountdown = onSelectCountdown,
+                onEditActiveClick = {
+                    editingCountdown = activeCountdown
+                    showCountdownEditor = true
+                },
+                onAddCountdownClick = {
+                    editingCountdown = null
+                    showCountdownEditor = true
+                }
+            )
+
+            // Written in the Stars Romantic Narrative Card
+            WrittenInTheStarsCard()
+
+            // Theme Switcher Pill
+            ThemeSwitcherPill(
+                activeTheme = appTheme,
+                onClick = onOpenThemePicker
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 
@@ -367,11 +430,16 @@ fun HomeScreen(
     if (isJarEmptyDialogVisible) {
         AlertDialog(
             onDismissRequest = onDismissJarEmpty,
-            containerColor = RoyalAmethystSurface,
-            titleContentColor = CrispWhiteText,
-            textContentColor = SoftLilacText,
+            containerColor = appTheme.surface,
+            titleContentColor = appTheme.textPrimary,
+            textContentColor = appTheme.textSecondary,
             icon = {
-                ButterflyMark(modifier = Modifier.size(34.dp), animated = true)
+                ButterflyMark(
+                    modifier = Modifier.size(34.dp),
+                    animated = true,
+                    wingColor = appTheme.primary,
+                    highlightColor = appTheme.highlight
+                )
             },
             title = {
                 Text(
@@ -391,8 +459,8 @@ fun HomeScreen(
                 Button(
                     onClick = onResetLoveJar,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = OrchidPrimary,
-                        contentColor = CrispWhiteText
+                        containerColor = appTheme.primary,
+                        contentColor = appTheme.textPrimary
                     ),
                     modifier = Modifier.testTag("reset_love_jar_button")
                 ) {
@@ -401,7 +469,7 @@ fun HomeScreen(
             },
             dismissButton = {
                 TextButton(onClick = onDismissJarEmpty) {
-                    Text("Keep Saved", color = SoftLilacText)
+                    Text("Keep Saved", color = appTheme.textSecondary)
                 }
             }
         )
@@ -445,22 +513,425 @@ fun HomeScreen(
 }
 
 @Composable
+private fun PoemOfTheDayCard(
+    nowMillis: Long,
+    isLiked: Boolean,
+    onToggleLike: () -> Unit
+) {
+    val appTheme = LocalUsAppTheme.current
+    val dayIndex = remember(nowMillis / 86_400_000L) {
+        ((nowMillis / 86_400_000L) % DailyPoems.size).toInt().coerceAtLeast(0)
+    }
+    val dateText = remember(nowMillis / 86_400_000L) {
+        TimeUtils.formatDateOnly(nowMillis)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = appTheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                listOf(appTheme.glowBorder.copy(alpha = 0.6f), appTheme.outline)
+            )
+        ),
+        tonalElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_poem_of_the_day_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = appTheme.container
+                    ) {
+                        Text(
+                            text = "Poem of the Day",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = appTheme.highlight,
+                            letterSpacing = 0.6.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                    Text(
+                        text = "For Lizz",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = appTheme.secondary
+                    )
+                }
+
+                IconButton(
+                    onClick = onToggleLike,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("home_poem_heart_button")
+                ) {
+                    Icon(
+                        imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = if (isLiked) "Unlike poem" else "Like poem",
+                        tint = if (isLiked) appTheme.highlight else appTheme.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = DailyPoems[dayIndex],
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontStyle = FontStyle.Italic,
+                    lineHeight = 18.sp
+                ),
+                color = appTheme.textPrimary,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "— Rick",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = appTheme.highlight
+                )
+                Text(
+                    text = dateText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = appTheme.textSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SideBySideCountdownsRow(
+    countdowns: List<CountdownEntity>,
+    nowMillis: Long,
+    onSelectAndEdit: (CountdownEntity) -> Unit
+) {
+    val appTheme = LocalUsAppTheme.current
+    val anniversaryCountdown = countdowns.firstOrNull {
+        it.title.contains("Anniversary", ignoreCase = true)
+    } ?: countdowns.getOrNull(1) ?: countdowns.firstOrNull() ?: SeedData.initialCountdowns.last()
+
+    val reunionCountdown = countdowns.firstOrNull {
+        it.title.contains("Reunion", ignoreCase = true) ||
+            it.title.contains("Arms", ignoreCase = true) ||
+            it.id != anniversaryCountdown.id
+    } ?: countdowns.firstOrNull() ?: SeedData.initialCountdowns.first()
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        listOf(
+            "Next Anniversary" to anniversaryCountdown,
+            "Next Reunion" to reunionCountdown
+        ).forEach { (heading, item) ->
+            val parts = TimeUtils.calculateCountdown(item.targetMillis, nowMillis)
+            Surface(
+                onClick = { onSelectAndEdit(item) },
+                shape = RoundedCornerShape(22.dp),
+                color = appTheme.surface,
+                border = BorderStroke(1.dp, appTheme.outline),
+                tonalElevation = 4.dp,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("home_countdown_mini_${heading.lowercase().replace(" ", "_")}")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = heading,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = appTheme.highlight,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (parts.isReached) "Today" else "${parts.days}d ${parts.hours}h",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = appTheme.textPrimary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = appTheme.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DaysTogetherTrackerCard(daysTogether: Long) {
+    val appTheme = LocalUsAppTheme.current
+    val dayLabel = when (daysTogether) {
+        0L -> "Day 1"
+        1L -> "1 day"
+        else -> "$daysTogether days"
+    }
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = appTheme.surface,
+        border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.45f)),
+        tonalElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("relationship_counter_badge")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Favorite,
+                    contentDescription = null,
+                    tint = appTheme.highlight,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column {
+                    Text(
+                        text = "Our Days Together",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = appTheme.textPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = stringResource(R.string.together_since_badge),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = appTheme.textSecondary
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = appTheme.container,
+                border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.6f))
+            ) {
+                Text(
+                    text = dayLabel,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = appTheme.highlight,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrivateChatQuickCard(
+    latestMessage: ChatMessageEntity?,
+    totalChatCount: Int,
+    onOpenChat: () -> Unit,
+    onStartAudioCall: () -> Unit,
+    onStartVideoCall: () -> Unit
+) {
+    val appTheme = LocalUsAppTheme.current
+    Surface(
+        onClick = onOpenChat,
+        shape = RoundedCornerShape(22.dp),
+        color = appTheme.surface,
+        border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.5f)),
+        tonalElevation = 6.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_private_chat_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = appTheme.container,
+                border = BorderStroke(1.dp, appTheme.highlight.copy(alpha = 0.6f)),
+                modifier = Modifier.size(42.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Forum,
+                        contentDescription = "Private Chat",
+                        tint = appTheme.highlight,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Private DMs • Text & Call",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = appTheme.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val previewLine = when {
+                    latestMessage == null -> "Texts, photos, voice notes & custom themes ($totalChatCount)"
+                    latestMessage.mediaType == "image" -> "${latestMessage.sender} sent a photo"
+                    latestMessage.mediaType == "audio" -> "${latestMessage.sender} sent a voice note"
+                    latestMessage.mediaType == "video" -> "${latestMessage.sender} sent a video"
+                    else -> "${latestMessage.sender}: ${latestMessage.text}"
+                }
+                Text(
+                    text = previewLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = appTheme.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = onStartAudioCall,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(appTheme.container)
+                    .testTag("home_quick_audio_call_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Call,
+                    contentDescription = "Voice call",
+                    tint = appTheme.textPrimary
+                )
+            }
+
+            IconButton(
+                onClick = onStartVideoCall,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(appTheme.primary)
+                    .testTag("home_quick_video_call_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Videocam,
+                    contentDescription = "Video call",
+                    tint = appTheme.textPrimary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TruthOrDareQuickCard(
+    onOpenTruthOrDare: () -> Unit
+) {
+    val appTheme = LocalUsAppTheme.current
+    Surface(
+        onClick = onOpenTruthOrDare,
+        shape = RoundedCornerShape(20.dp),
+        color = appTheme.surface,
+        border = BorderStroke(1.dp, appTheme.outline),
+        tonalElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_truth_or_dare_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = appTheme.container,
+                border = BorderStroke(1.dp, appTheme.highlight.copy(alpha = 0.55f)),
+                modifier = Modifier.size(42.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Casino,
+                        contentDescription = "Truth or Dare",
+                        tint = appTheme.highlight
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Truth or Dare • Couple Game",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = appTheme.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Pick live cards or add custom truths & dares",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = appTheme.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SyncStatusPill(
     syncStatus: SyncStatusUi,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val appTheme = LocalUsAppTheme.current
     val dotColor = when (syncStatus.kind) {
         SyncStatusKind.SYNCED -> SoftSuccess
-        SyncStatusKind.SYNCING -> LavenderPinkHighlight
-        SyncStatusKind.OFFLINE -> SoftLilacText.copy(alpha = 0.7f)
+        SyncStatusKind.SYNCING -> appTheme.highlight
+        SyncStatusKind.OFFLINE -> appTheme.textSecondary.copy(alpha = 0.7f)
         SyncStatusKind.NOTICE -> ErrorBlush
     }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
-        color = RoyalAmethystSurface.copy(alpha = 0.85f),
-        border = BorderStroke(1.dp, RoyalOutline.copy(alpha = 0.85f)),
+        color = appTheme.surface.copy(alpha = 0.92f),
+        border = BorderStroke(1.dp, appTheme.outline),
         modifier = modifier.testTag("home_sync_status_badge")
     ) {
         Row(
@@ -477,7 +948,7 @@ private fun SyncStatusPill(
             Text(
                 text = syncStatus.label,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (syncStatus.kind == SyncStatusKind.SYNCED) CrispWhiteText else SoftLilacText
+                color = if (syncStatus.kind == SyncStatusKind.SYNCED) appTheme.textPrimary else appTheme.textSecondary
             )
         }
     }
@@ -492,16 +963,17 @@ private fun MultiCountdownCard(
     onEditActiveClick: () -> Unit,
     onAddCountdownClick: () -> Unit
 ) {
+    val appTheme = LocalUsAppTheme.current
     Surface(
         shape = RoundedCornerShape(28.dp),
-        color = RoyalAmethystSurface,
+        color = appTheme.surface,
         border = BorderStroke(
-            width = 1.3.dp,
+            width = 1.2.dp,
             brush = Brush.linearGradient(
                 colors = listOf(
-                    OrchidPrimary.copy(alpha = 0.85f),
-                    LavenderPinkHighlight.copy(alpha = 0.65f),
-                    ElectricLavender.copy(alpha = 0.55f)
+                    appTheme.glowBorder.copy(alpha = 0.75f),
+                    appTheme.highlight.copy(alpha = 0.55f),
+                    appTheme.outline
                 )
             )
         ),
@@ -515,7 +987,7 @@ private fun MultiCountdownCard(
                 painter = painterResource(id = R.drawable.img_reunion_banner),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                alpha = 0.45f,
+                alpha = 0.28f,
                 modifier = Modifier.matchParentSize()
             )
             Box(
@@ -524,8 +996,8 @@ private fun MultiCountdownCard(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                RoyalVelvetBackground.copy(alpha = 0.50f),
-                                RoyalAmethystSurface.copy(alpha = 0.84f)
+                                appTheme.background.copy(alpha = 0.55f),
+                                appTheme.surface.copy(alpha = 0.90f)
                             )
                         )
                     )
@@ -549,13 +1021,13 @@ private fun MultiCountdownCard(
                         Icon(
                             imageVector = Icons.Filled.FlightLand,
                             contentDescription = null,
-                            tint = LavenderPinkHighlight,
+                            tint = appTheme.highlight,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = "COUNTDOWN",
                             style = MaterialTheme.typography.labelMedium,
-                            color = ElectricLavender,
+                            color = appTheme.secondary,
                             letterSpacing = 1.4.sp
                         )
                     }
@@ -565,13 +1037,12 @@ private fun MultiCountdownCard(
                             onClick = onAddCountdownClick,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(38.dp)
                                 .testTag("home_add_countdown_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Add,
                                 contentDescription = "Add new custom countdown",
-                                tint = LavenderPinkHighlight,
+                                tint = appTheme.highlight,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -579,20 +1050,18 @@ private fun MultiCountdownCard(
                             onClick = onEditActiveClick,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(38.dp)
                                 .testTag("home_reunion_edit_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Edit,
                                 contentDescription = "Edit active countdown",
-                                tint = LavenderPinkHighlight.copy(alpha = 0.9f),
+                                tint = appTheme.highlight.copy(alpha = 0.9f),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                 }
 
-                // Switcher pills between custom countdowns
                 if (countdowns.isNotEmpty()) {
                     Row(
                         modifier = Modifier
@@ -613,16 +1082,16 @@ private fun MultiCountdownCard(
                                     )
                                 },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = RoyalVioletContainer,
-                                    selectedLabelColor = LavenderPinkHighlight,
-                                    containerColor = RoyalVelvetBackground.copy(alpha = 0.7f),
-                                    labelColor = SoftLilacText
+                                    selectedContainerColor = appTheme.container,
+                                    selectedLabelColor = appTheme.highlight,
+                                    containerColor = appTheme.background.copy(alpha = 0.8f),
+                                    labelColor = appTheme.textSecondary
                                 ),
                                 border = FilterChipDefaults.filterChipBorder(
                                     enabled = true,
                                     selected = selected,
-                                    borderColor = RoyalOutline,
-                                    selectedBorderColor = ElectricLavender
+                                    borderColor = appTheme.outline,
+                                    selectedBorderColor = appTheme.glowBorder
                                 ),
                                 modifier = Modifier.testTag("countdown_chip_${cd.id}")
                             )
@@ -635,14 +1104,14 @@ private fun MultiCountdownCard(
                 Text(
                     text = activeCountdown.title,
                     style = MaterialTheme.typography.headlineMedium,
-                    color = CrispWhiteText,
+                    color = appTheme.textPrimary,
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = TimeUtils.formatDateTime(activeCountdown.targetMillis),
                     style = MaterialTheme.typography.bodySmall,
-                    color = SoftLilacText
+                    color = appTheme.textSecondary
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -650,13 +1119,13 @@ private fun MultiCountdownCard(
                 if (countdownParts.isReached) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = RoyalVioletContainer.copy(alpha = 0.88f),
-                        border = BorderStroke(1.dp, LavenderPinkHighlight.copy(alpha = 0.55f))
+                        color = appTheme.container.copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, appTheme.highlight.copy(alpha = 0.55f))
                     ) {
                         Text(
-                            text = "The wait is over — celebrate together! 💜✨",
+                            text = "The wait is over — celebrate together!",
                             style = MaterialTheme.typography.titleMedium,
-                            color = CrispWhiteText,
+                            color = appTheme.textPrimary,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
                         )
                     }
@@ -698,10 +1167,11 @@ private fun CountdownUnitTile(
     label: String,
     modifier: Modifier = Modifier
 ) {
+    val appTheme = LocalUsAppTheme.current
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = RoyalVelvetBackground.copy(alpha = 0.78f),
-        border = BorderStroke(1.dp, OrchidPrimary.copy(alpha = 0.48f)),
+        color = appTheme.background.copy(alpha = 0.85f),
+        border = BorderStroke(1.dp, appTheme.outline),
         modifier = modifier
     ) {
         Column(
@@ -715,13 +1185,13 @@ private fun CountdownUnitTile(
                     fontWeight = FontWeight.Bold,
                     fontSize = 26.sp
                 ),
-                color = CrispWhiteText
+                color = appTheme.textPrimary
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = LavenderPinkHighlight,
+                color = appTheme.highlight,
                 letterSpacing = 1.sp
             )
         }
@@ -730,19 +1200,11 @@ private fun CountdownUnitTile(
 
 @Composable
 private fun WrittenInTheStarsCard() {
+    val appTheme = LocalUsAppTheme.current
     Surface(
         shape = RoundedCornerShape(26.dp),
-        color = RoyalAmethystSurface.copy(alpha = 0.86f),
-        border = BorderStroke(
-            width = 1.1.dp,
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    ElectricLavender.copy(alpha = 0.55f),
-                    RoyalOutline,
-                    LavenderPinkHighlight.copy(alpha = 0.45f)
-                )
-            )
-        ),
+        color = appTheme.surface.copy(alpha = 0.94f),
+        border = BorderStroke(1.dp, appTheme.outline),
         tonalElevation = 6.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -756,7 +1218,7 @@ private fun WrittenInTheStarsCard() {
             Text(
                 text = "Written in the Stars: Rick & Lizz",
                 style = MaterialTheme.typography.headlineMedium,
-                color = CrispWhiteText,
+                color = appTheme.textPrimary,
                 textAlign = TextAlign.Center
             )
 
@@ -765,7 +1227,7 @@ private fun WrittenInTheStarsCard() {
             Text(
                 text = "It began so simply—light small talk and quick hellos at the computer hub, where neither of us knew a quiet spark was already rewriting our year. By December 1, 2026, at 18 and 19, we chose each other wholeheartedly and turned a gentle connection into our favorite chapter.\n\nEven while I'm away at my auntie's place, every mile only proves how real this bond is. We're bridging the distance with patience, late-night smiles, and a future we're building side by side—one butterfly, one memory, and one heartbeat at a time.",
                 style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-                color = SoftLilacText,
+                color = appTheme.textSecondary,
                 textAlign = TextAlign.Center
             )
         }
@@ -782,6 +1244,7 @@ private fun LoveJarSection(
     onAddNoteClick: () -> Unit,
     onOpenFavoritesClick: () -> Unit
 ) {
+    val appTheme = LocalUsAppTheme.current
     val infiniteTransition = rememberInfiniteTransition(label = "jar_idle")
     val idleScale by infiniteTransition.animateFloat(
         initialValue = 0.985f,
@@ -814,32 +1277,39 @@ private fun LoveJarSection(
 
     Surface(
         shape = RoundedCornerShape(28.dp),
-        color = RoyalAmethystSurface.copy(alpha = 0.78f),
-        border = BorderStroke(1.dp, RoyalOutline.copy(alpha = 0.85f)),
-        tonalElevation = 4.dp,
-        modifier = Modifier.fillMaxWidth()
+        color = appTheme.surface,
+        border = BorderStroke(
+            width = 1.2.dp,
+            brush = Brush.linearGradient(
+                listOf(appTheme.glowBorder.copy(alpha = 0.72f), appTheme.highlight.copy(alpha = 0.45f))
+            )
+        ),
+        tonalElevation = 6.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_our_love_jar_card")
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 20.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Text(
-                text = stringResource(R.string.love_jar_title),
-                style = MaterialTheme.typography.headlineMedium,
-                color = CrispWhiteText
+                text = "Our Love Jar",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                color = appTheme.textPrimary
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             ButterflyDivider(modifier = Modifier.padding(horizontal = 24.dp))
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "$unreadNotesCount of $totalNotesCount unread notes waiting inside",
+                text = "$unreadNotesCount of $totalNotesCount memories waiting inside",
                 style = MaterialTheme.typography.bodySmall,
-                color = SoftLilacText
+                color = appTheme.textSecondary
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -848,7 +1318,7 @@ private fun LoveJarSection(
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(188.dp)
+                    modifier = Modifier.size(124.dp)
                 ) {
                     if (isBursting || sparkleProgress.value in 0.01f..0.99f) {
                         val p = sparkleProgress.value
@@ -863,8 +1333,8 @@ private fun LoveJarSection(
                                     y = center.y + (sin(angle) * r).toFloat()
                                 )
                                 drawCircle(
-                                    color = LavenderPinkHighlight.copy(alpha = (1f - p).coerceIn(0f, 1f)),
-                                    radius = (5.dp.toPx()) * (1f - p * 0.5f),
+                                    color = appTheme.highlight.copy(alpha = (1f - p).coerceIn(0f, 1f)),
+                                    radius = (4.dp.toPx()) * (1f - p * 0.5f),
                                     center = pos
                                 )
                             }
@@ -873,13 +1343,13 @@ private fun LoveJarSection(
 
                     Box(
                         modifier = Modifier
-                            .size(182.dp)
+                            .size(120.dp)
                             .scale(idleScale * tapScale)
                             .background(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        OrchidPrimary.copy(alpha = 0.42f),
-                                        LavenderPinkHighlight.copy(alpha = 0.18f),
+                                        appTheme.primary.copy(alpha = 0.36f),
+                                        appTheme.highlight.copy(alpha = 0.16f),
                                         Color.Transparent
                                     )
                                 ),
@@ -890,16 +1360,16 @@ private fun LoveJarSection(
                     Surface(
                         onClick = onTapJar,
                         shape = CircleShape,
-                        color = RoyalVelvetBackground,
+                        color = appTheme.background,
                         border = BorderStroke(
                             width = 1.6.dp,
                             brush = Brush.linearGradient(
-                                colors = listOf(LavenderPinkHighlight, OrchidPrimary)
+                                colors = listOf(appTheme.highlight, appTheme.primary)
                             )
                         ),
                         tonalElevation = 10.dp,
                         modifier = Modifier
-                            .size(156.dp)
+                            .size(110.dp)
                             .scale(idleScale * tapScale)
                             .minimumInteractiveComponentSize()
                             .testTag("love_jar_button")
@@ -915,27 +1385,27 @@ private fun LoveJarSection(
                             )
                             Surface(
                                 shape = CircleShape,
-                                color = RoyalVelvetBackground.copy(alpha = 0.84f),
-                                border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.65f)),
+                                color = appTheme.background.copy(alpha = 0.88f),
+                                border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.65f)),
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
-                                    .padding(bottom = 8.dp)
+                                    .padding(bottom = 6.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.AutoAwesome,
                                         contentDescription = null,
-                                        tint = LavenderPinkHighlight,
-                                        modifier = Modifier.size(12.dp)
+                                        tint = appTheme.highlight,
+                                        modifier = Modifier.size(11.dp)
                                     )
                                     Text(
                                         text = "Tap to Draw",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = CrispWhiteText
+                                        color = appTheme.textPrimary
                                     )
                                 }
                             }
@@ -944,73 +1414,73 @@ private fun LoveJarSection(
                 }
 
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Surface(
                         onClick = onAddNoteClick,
-                        shape = RoundedCornerShape(22.dp),
-                        color = RoyalAmethystSurfaceHigh,
+                        shape = RoundedCornerShape(18.dp),
+                        color = appTheme.surfaceHigh,
                         border = BorderStroke(
                             width = 1.2.dp,
                             brush = Brush.verticalGradient(
-                                colors = listOf(LavenderPinkHighlight.copy(alpha = 0.7f), OrchidPrimary.copy(alpha = 0.5f))
+                                colors = listOf(appTheme.highlight.copy(alpha = 0.7f), appTheme.primary.copy(alpha = 0.5f))
                             )
                         ),
                         tonalElevation = 6.dp,
                         modifier = Modifier
-                            .widthIn(min = 122.dp)
+                            .widthIn(min = 124.dp)
                             .minimumInteractiveComponentSize()
                             .testTag("home_add_note_button")
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = OrchidPrimary,
-                                modifier = Modifier.size(34.dp)
+                                color = appTheme.primary,
+                                modifier = Modifier.size(28.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Filled.Add,
-                                        contentDescription = "Add new Love Jar note",
-                                        tint = CrispWhiteText,
-                                        modifier = Modifier.size(20.dp)
+                                        contentDescription = "Add to Love Jar",
+                                        tint = appTheme.textPrimary,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "+ Add Note",
+                                text = "+ Add to Jar",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = CrispWhiteText
+                                color = appTheme.textPrimary
                             )
                         }
                     }
 
                     OutlinedButton(
                         onClick = onOpenFavoritesClick,
-                        border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.55f)),
-                        shape = RoundedCornerShape(16.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier
-                            .widthIn(min = 122.dp)
+                            .widthIn(min = 124.dp)
                             .testTag("love_jar_favorites_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Bookmark,
                             contentDescription = null,
-                            tint = LavenderPinkHighlight,
-                            modifier = Modifier.size(16.dp)
+                            tint = appTheme.highlight,
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Saved ($favoritesCount)",
                             style = MaterialTheme.typography.labelMedium,
-                            color = CrispWhiteText
+                            color = appTheme.textPrimary
                         )
                     }
                 }
@@ -1028,6 +1498,7 @@ private fun LoveNoteModalDialog(
     onDrawAnother: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val appTheme = LocalUsAppTheme.current
     val clipboardManager = LocalClipboardManager.current
     var copied by remember(note.id) { mutableStateOf(false) }
 
@@ -1044,11 +1515,11 @@ private fun LoveNoteModalDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
-            color = RoyalAmethystSurface,
+            color = appTheme.surface,
             border = BorderStroke(
                 width = 1.5.dp,
                 brush = Brush.linearGradient(
-                    colors = listOf(LavenderPinkHighlight, OrchidPrimary.copy(alpha = 0.55f))
+                    colors = listOf(appTheme.highlight, appTheme.primary.copy(alpha = 0.55f))
                 )
             ),
             tonalElevation = 12.dp,
@@ -1072,17 +1543,22 @@ private fun LoveNoteModalDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        ButterflyMark(modifier = Modifier.size(20.dp), animated = true)
+                        ButterflyMark(
+                            modifier = Modifier.size(20.dp),
+                            animated = true,
+                            wingColor = appTheme.primary,
+                            highlightColor = appTheme.highlight
+                        )
                         Column {
                             Text(
                                 text = "For My 19-Year-Old Queen",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = ElectricLavender
+                                color = appTheme.secondary
                             )
                             Text(
                                 text = "Note #${note.noteNumber} of $totalCount • $unreadCount unread left",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SoftLilacText
+                                color = appTheme.textSecondary
                             )
                         }
                     }
@@ -1092,25 +1568,22 @@ private fun LoveNoteModalDialog(
                             onClick = onToggleFavorite,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(38.dp)
                                 .testTag("favorite_note_toggle")
                         ) {
                             Icon(
                                 imageVector = if (note.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                 contentDescription = if (note.isFavorite) "Remove from Saved Favorites" else "Save to Favorites",
-                                tint = if (note.isFavorite) LavenderPinkHighlight else SoftLilacText
+                                tint = if (note.isFavorite) appTheme.highlight else appTheme.textSecondary
                             )
                         }
                         IconButton(
                             onClick = onDismiss,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(38.dp)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
                                 contentDescription = "Close note",
-                                tint = SoftLilacText
+                                tint = appTheme.textSecondary
                             )
                         }
                     }
@@ -1127,8 +1600,8 @@ private fun LoveNoteModalDialog(
                 ) { activeNote ->
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = RoyalAmethystSurfaceHigh.copy(alpha = 0.8f),
-                        border = BorderStroke(1.dp, RoyalOutline),
+                        color = appTheme.surfaceHigh,
+                        border = BorderStroke(1.dp, appTheme.outline),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -1137,7 +1610,7 @@ private fun LoveNoteModalDialog(
                                 fontSize = 17.sp,
                                 lineHeight = 26.sp
                             ),
-                            color = CrispWhiteText,
+                            color = appTheme.textPrimary,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 22.dp)
                         )
@@ -1157,7 +1630,7 @@ private fun LoveNoteModalDialog(
                         },
                         border = BorderStroke(
                             1.dp,
-                            if (copied) SoftSuccess else ElectricLavender.copy(alpha = 0.6f)
+                            if (copied) SoftSuccess else appTheme.glowBorder.copy(alpha = 0.6f)
                         ),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
@@ -1168,21 +1641,21 @@ private fun LoveNoteModalDialog(
                         Icon(
                             imageVector = if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
                             contentDescription = "Copy note text",
-                            tint = if (copied) SoftSuccess else LavenderPinkHighlight,
+                            tint = if (copied) SoftSuccess else appTheme.highlight,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (copied) "Copied!" else stringResource(R.string.copy_note),
-                            color = if (copied) SoftSuccess else LavenderPinkHighlight
+                            color = if (copied) SoftSuccess else appTheme.highlight
                         )
                     }
 
                     Button(
                         onClick = onDrawAnother,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = OrchidPrimary,
-                            contentColor = CrispWhiteText
+                            containerColor = appTheme.primary,
+                            contentColor = appTheme.textPrimary
                         ),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
@@ -1210,6 +1683,7 @@ private fun SavedFavoritesDialog(
     onToggleFavorite: (LoveNoteEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val appTheme = LocalUsAppTheme.current
     val clipboardManager = LocalClipboardManager.current
 
     Dialog(
@@ -1218,8 +1692,8 @@ private fun SavedFavoritesDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
-            color = RoyalAmethystSurface,
-            border = BorderStroke(1.2.dp, ElectricLavender.copy(alpha = 0.6f)),
+            color = appTheme.surface,
+            border = BorderStroke(1.2.dp, appTheme.glowBorder.copy(alpha = 0.6f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 24.dp)
@@ -1240,16 +1714,16 @@ private fun SavedFavoritesDialog(
                         Icon(
                             imageVector = Icons.Filled.Bookmark,
                             contentDescription = null,
-                            tint = LavenderPinkHighlight
+                            tint = appTheme.highlight
                         )
                         Text(
                             text = "Saved Favorites (${favorites.size})",
                             style = MaterialTheme.typography.headlineMedium,
-                            color = CrispWhiteText
+                            color = appTheme.textPrimary
                         )
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close favorites", tint = SoftLilacText)
+                        Icon(Icons.Filled.Close, contentDescription = "Close favorites", tint = appTheme.textSecondary)
                     }
                 }
 
@@ -1266,13 +1740,13 @@ private fun SavedFavoritesDialog(
                         Icon(
                             imageVector = Icons.Filled.BookmarkBorder,
                             contentDescription = null,
-                            tint = SoftLilacText.copy(alpha = 0.7f),
+                            tint = appTheme.textSecondary.copy(alpha = 0.7f),
                             modifier = Modifier.size(36.dp)
                         )
                         Text(
                             text = "No favorite notes saved yet.\nTap the heart icon on any drawn Love Jar note to keep it here!",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = SoftLilacText,
+                            color = appTheme.textSecondary,
                             textAlign = TextAlign.Center
                         )
                     }
@@ -1283,8 +1757,8 @@ private fun SavedFavoritesDialog(
                         items(favorites, key = { it.id }) { fav ->
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
-                                color = RoyalAmethystSurfaceHigh,
-                                border = BorderStroke(1.dp, RoyalOutline)
+                                color = appTheme.surfaceHigh,
+                                border = BorderStroke(1.dp, appTheme.outline)
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
                                     Row(
@@ -1295,28 +1769,28 @@ private fun SavedFavoritesDialog(
                                         Text(
                                             text = "Note #${fav.noteNumber}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = LavenderPinkHighlight
+                                            color = appTheme.highlight
                                         )
                                         Row {
                                             IconButton(
                                                 onClick = { clipboardManager.setText(AnnotatedString(fav.text)) },
-                                                modifier = Modifier.size(34.dp)
+                                                modifier = Modifier.minimumInteractiveComponentSize()
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Filled.ContentCopy,
                                                     contentDescription = "Copy favorite note",
-                                                    tint = ElectricLavender,
+                                                    tint = appTheme.secondary,
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                             }
                                             IconButton(
                                                 onClick = { onToggleFavorite(fav) },
-                                                modifier = Modifier.size(34.dp)
+                                                modifier = Modifier.minimumInteractiveComponentSize()
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Filled.Favorite,
                                                     contentDescription = "Remove from favorites",
-                                                    tint = LavenderPinkHighlight,
+                                                    tint = appTheme.highlight,
                                                     modifier = Modifier.size(17.dp)
                                                 )
                                             }
@@ -1326,7 +1800,7 @@ private fun SavedFavoritesDialog(
                                     Text(
                                         text = fav.text,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = CrispWhiteText
+                                        color = appTheme.textPrimary
                                     )
                                 }
                             }
@@ -1347,6 +1821,7 @@ private fun CountdownEditorDialog(
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val appTheme = LocalUsAppTheme.current
     var title by remember(existingCountdown) {
         mutableStateOf(existingCountdown?.title ?: "")
     }
@@ -1362,9 +1837,9 @@ private fun CountdownEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = RoyalAmethystSurface,
-        titleContentColor = CrispWhiteText,
-        textContentColor = SoftLilacText,
+        containerColor = appTheme.surface,
+        titleContentColor = appTheme.textPrimary,
+        textContentColor = appTheme.textSecondary,
         title = {
             Text(
                 text = if (existingCountdown == null) "New Countdown" else "Edit Countdown",
@@ -1386,32 +1861,32 @@ private fun CountdownEditorDialog(
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = RoyalAmethystSurfaceHigh,
-                    border = BorderStroke(1.dp, RoyalOutline),
+                    color = appTheme.surfaceHigh,
+                    border = BorderStroke(1.dp, appTheme.outline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = TimeUtils.formatDateTime(targetMillis),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = CrispWhiteText,
+                        color = appTheme.textPrimary,
                         modifier = Modifier.padding(12.dp)
                     )
                 }
 
                 OutlinedButton(
                     onClick = { showDatePicker = true },
-                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, appTheme.glowBorder.copy(alpha = 0.6f)),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
                         imageVector = Icons.Filled.CalendarMonth,
                         contentDescription = null,
-                        tint = LavenderPinkHighlight,
+                        tint = appTheme.highlight,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Change Target Date & Time", color = LavenderPinkHighlight)
+                    Text("Change Target Date & Time", color = appTheme.highlight)
                 }
 
                 if (canDelete) {
@@ -1435,8 +1910,8 @@ private fun CountdownEditorDialog(
             Button(
                 onClick = { onSave(title.ifBlank { "Special Countdown" }, targetMillis) },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = OrchidPrimary,
-                    contentColor = CrispWhiteText
+                    containerColor = appTheme.primary,
+                    contentColor = appTheme.textPrimary
                 )
             ) {
                 Text("Save")
@@ -1444,7 +1919,7 @@ private fun CountdownEditorDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = SoftLilacText)
+                Text("Cancel", color = appTheme.textSecondary)
             }
         }
     )
@@ -1472,12 +1947,12 @@ private fun CountdownEditorDialog(
                         showTimePicker = true
                     }
                 ) {
-                    Text("Next: Time", color = LavenderPinkHighlight)
+                    Text("Next: Time", color = appTheme.highlight)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDatePicker = false }) {
-                    Text("Cancel", color = SoftLilacText)
+                    Text("Cancel", color = appTheme.textSecondary)
                 }
             }
         ) {
@@ -1496,8 +1971,8 @@ private fun CountdownEditorDialog(
         )
         AlertDialog(
             onDismissRequest = { showTimePicker = false },
-            containerColor = RoyalAmethystSurface,
-            title = { Text("Target Time", color = CrispWhiteText) },
+            containerColor = appTheme.surface,
+            title = { Text("Target Time", color = appTheme.textPrimary) },
             text = { TimePicker(state = timePickerState) },
             confirmButton = {
                 TextButton(
@@ -1513,12 +1988,12 @@ private fun CountdownEditorDialog(
                         showTimePicker = false
                     }
                 ) {
-                    Text("Set", color = LavenderPinkHighlight)
+                    Text("Set", color = appTheme.highlight)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showTimePicker = false }) {
-                    Text("Cancel", color = SoftLilacText)
+                    Text("Cancel", color = appTheme.textSecondary)
                 }
             }
         )

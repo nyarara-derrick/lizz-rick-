@@ -106,6 +106,9 @@ interface UsDao {
     @Query("SELECT * FROM story_milestones WHERE remoteId = :remoteId LIMIT 1")
     suspend fun getMilestoneByRemoteId(remoteId: String): StoryMilestoneEntity?
 
+    @Query("SELECT * FROM story_milestones WHERE id = :id LIMIT 1")
+    suspend fun getMilestoneById(id: Int): StoryMilestoneEntity?
+
     @Query("SELECT * FROM story_milestones WHERE pendingSync = 1")
     suspend fun getPendingMilestones(): List<StoryMilestoneEntity>
 
@@ -193,6 +196,9 @@ interface UsDao {
     @Query("SELECT * FROM album_photos WHERE remoteId = :remoteId LIMIT 1")
     suspend fun getAlbumPhotoByRemoteId(remoteId: String): AlbumPhotoEntity?
 
+    @Query("SELECT * FROM album_photos WHERE id = :id LIMIT 1")
+    suspend fun getAlbumPhotoById(id: Int): AlbumPhotoEntity?
+
     @Query("SELECT * FROM album_photos WHERE pendingSync = 1")
     suspend fun getPendingAlbumPhotos(): List<AlbumPhotoEntity>
 
@@ -223,6 +229,9 @@ interface UsDao {
 
     @Query("SELECT * FROM chat_messages WHERE remoteId = :remoteId LIMIT 1")
     suspend fun getChatMessageByRemoteId(remoteId: String): ChatMessageEntity?
+
+    @Query("SELECT * FROM chat_messages WHERE id = :id LIMIT 1")
+    suspend fun getChatMessageById(id: Int): ChatMessageEntity?
 
     @Query("SELECT * FROM chat_messages WHERE pendingSync = 1")
     suspend fun getPendingChatMessages(): List<ChatMessageEntity>

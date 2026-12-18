@@ -23,6 +23,8 @@ data class CompressedMediaPayload(
 
 object ChatMediaHelper {
     const val MAX_MEDIA_BYTES = 250 * 1024 // 250 KB raw byte budget (~333 KB Base64)
+    const val MAX_VIDEO_BYTES = 500 * 1024 // 500 KB raw MP4 budget (~667 KB Base64)
+    const val MAX_VIDEO_DURATION_MS = 12_000L
     const val MAX_BASE64_CHARS = 700 * 1024 // 700 KB strict Base64 cap so Firestore doc stays well below 1 MiB
     const val MAX_IMAGE_DIMENSION_PX = 600
     const val DEFAULT_JPEG_QUALITY = 60
@@ -122,6 +124,26 @@ object ChatMediaHelper {
         val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
         require(base64.length <= MAX_BASE64_CHARS) {
             "Voice note Base64 exceeds 700 KB limit."
+        }
+        base64
+    }
+
+    fun encodeVideoFileToBase64(
+        filePathOrUri: String,
+        maxBytes: Int = MAX_VIDEO_BYTES
+    ): Result<String> = runCatching {
+        val file = resolveLocalFile(filePathOrUri)
+            ?: error("Video file could not be found.")
+        require(file.exists() && file.isFile && file.length() > 0L) {
+            "Video file is empty."
+        }
+        val bytes = file.readBytes()
+        require(bytes.size <= maxBytes) {
+            "Video is ${(bytes.size / 1024)} KB (limit is 500 KB so Base64 stays under 700 KB)."
+        }
+        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        require(base64.length <= MAX_BASE64_CHARS) {
+            "Video Base64 (${base64.length / 1024} KB) exceeds 700 KB limit."
         }
         base64
     }
@@ -240,7 +262,8 @@ object ChatMediaHelper {
         context: Context,
         remoteId: String,
         localMediaPath: String?,
-        mediaData: String?
+        mediaData: String?,
+        cachePrefix: String = "chat_audio_"
     ): String? = withContext(Dispatchers.IO) {
         if (!localMediaPath.isNullOrBlank()) {
             val file = resolveLocalFile(localMediaPath)
@@ -253,8 +276,33 @@ object ChatMediaHelper {
             return@withContext decodeBase64ToCacheFile(
                 context = context,
                 base64Data = mediaData,
-                cacheKey = "chat_audio_$key",
+                cacheKey = "$cachePrefix$key",
                 extension = ".m4a",
+                asFileUri = false
+            )
+        }
+        null
+    }
+
+    suspend fun ensureVideoFilePath(
+        context: Context,
+        remoteId: String,
+        localMediaPath: String?,
+        mediaData: String?
+    ): String? = withContext(Dispatchers.IO) {
+        if (!localMediaPath.isNullOrBlank()) {
+            val file = resolveLocalFile(localMediaPath)
+            if (file != null && file.exists() && file.length() > 0L) {
+                return@withContext file.absolutePath
+            }
+        }
+        if (!mediaData.isNullOrBlank()) {
+            val key = remoteId.ifBlank { "video_${mediaData.hashCode()}" }
+            return@withContext decodeBase64ToCacheFile(
+                context = context,
+                base64Data = mediaData,
+                cacheKey = "chat_video_$key",
+                extension = ".mp4",
                 asFileUri = false
             )
         }

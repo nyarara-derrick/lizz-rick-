@@ -17,6 +17,7 @@ import com.example.data.remote.FirebaseSyncManager
 import com.example.data.remote.SyncStatusUi
 import com.example.data.remote.TruthOrDareActiveState
 import com.example.media.ChatMediaHelper
+import com.example.media.VideoMediaHelper
 import com.example.ui.TimeUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +52,7 @@ class UsRepository(
     val backgroundMusicPath: Flow<String?> = preferences.backgroundMusicPath
     val selectedAppIconKey: Flow<String> = preferences.selectedAppIconKey
     val chatThemeId: Flow<String> = preferences.chatThemeId
+    val appThemeId: Flow<String> = preferences.appThemeId
     val activeSender: Flow<String> = preferences.activeSender
     val syncStatus: StateFlow<SyncStatusUi> = syncManager.syncStatus
     val syncErrorBanner: StateFlow<String?> = syncManager.syncErrorBanner
@@ -171,34 +173,93 @@ class UsRepository(
     }
 
     // Envelopes
-    suspend fun addEnvelope(title: String, content: String, unlockAtMillis: Long?) {
+    suspend fun addEnvelope(
+        title: String,
+        content: String,
+        unlockAtMillis: Long?,
+        voiceNotePath: String? = null,
+        voiceDurationMs: Long = 0L
+    ) {
         val cleanTitle = title.trim()
         val cleanContent = content.trim()
-        if (cleanTitle.isNotEmpty() && cleanContent.isNotEmpty()) {
-            val now = System.currentTimeMillis()
-            dao.insertEnvelope(
-                EnvelopeEntity(
-                    remoteId = "env_${UUID.randomUUID()}",
-                    title = cleanTitle,
-                    content = cleanContent,
-                    unlockAtMillis = unlockAtMillis,
-                    isOpened = false,
-                    isDefault = false,
-                    createdAt = now,
-                    updatedAt = now,
-                    isDeleted = false,
-                    pendingSync = true
-                )
-            )
-            syncNow()
+        val cleanVoicePath = voiceNotePath?.takeIf { it.isNotBlank() }
+        if (cleanTitle.isEmpty() || (cleanContent.isEmpty() && cleanVoicePath == null)) {
+            return
         }
+        var encodedVoiceData: String? = null
+        if (cleanVoicePath != null) {
+            syncManager.clearChatMediaError()
+            val encoded = withContext(Dispatchers.IO) {
+                ChatMediaHelper.encodeAudioFileToBase64(cleanVoicePath)
+            }
+            encodedVoiceData = encoded.getOrElse { ex ->
+                syncManager.reportChatMediaError(
+                    ex.localizedMessage ?: "Envelope voice message is too large (must be under 250 KB)."
+                )
+                return
+            }
+        }
+        val now = System.currentTimeMillis()
+        dao.insertEnvelope(
+            EnvelopeEntity(
+                remoteId = "env_${UUID.randomUUID()}",
+                title = cleanTitle,
+                content = cleanContent,
+                unlockAtMillis = unlockAtMillis,
+                isOpened = false,
+                voiceNotePath = cleanVoicePath,
+                voiceData = encodedVoiceData,
+                voiceDurationMs = if (cleanVoicePath != null) {
+                    voiceDurationMs.coerceAtMost(ChatMediaHelper.MAX_VOICE_DURATION_MS.toLong())
+                } else {
+                    0L
+                },
+                isLiked = false,
+                isDefault = false,
+                createdAt = now,
+                updatedAt = now,
+                isDeleted = false,
+                pendingSync = true
+            )
+        )
+        syncNow()
     }
 
     suspend fun updateEnvelope(envelope: EnvelopeEntity) {
         val rId = envelope.remoteId.ifBlank { "env_${envelope.id}" }
+        val existing = dao.getEnvelopeById(envelope.id)
+        val cleanVoicePath = envelope.voiceNotePath?.takeIf { it.isNotBlank() }
+        val resolvedVoiceData: String?
+        val resolvedDuration: Long
+        when {
+            cleanVoicePath == null && envelope.voiceData.isNullOrBlank() -> {
+                resolvedVoiceData = null
+                resolvedDuration = 0L
+            }
+            cleanVoicePath != null && (cleanVoicePath != existing?.voiceNotePath || envelope.voiceData.isNullOrBlank()) -> {
+                syncManager.clearChatMediaError()
+                val encoded = withContext(Dispatchers.IO) {
+                    ChatMediaHelper.encodeAudioFileToBase64(cleanVoicePath)
+                }
+                resolvedVoiceData = encoded.getOrElse { ex ->
+                    syncManager.reportChatMediaError(
+                        ex.localizedMessage ?: "Envelope voice message is too large (must be under 250 KB)."
+                    )
+                    return
+                }
+                resolvedDuration = envelope.voiceDurationMs.coerceAtMost(ChatMediaHelper.MAX_VOICE_DURATION_MS.toLong())
+            }
+            else -> {
+                resolvedVoiceData = envelope.voiceData
+                resolvedDuration = envelope.voiceDurationMs
+            }
+        }
         dao.updateEnvelope(
             envelope.copy(
                 remoteId = rId,
+                voiceNotePath = cleanVoicePath,
+                voiceData = resolvedVoiceData,
+                voiceDurationMs = resolvedDuration,
                 updatedAt = System.currentTimeMillis(),
                 pendingSync = true
             )
@@ -218,6 +279,21 @@ class UsRepository(
                 remoteId = rId,
                 isOpened = true,
                 openedAt = existing.openedAt ?: now,
+                updatedAt = now,
+                pendingSync = true
+            )
+        )
+        syncNow()
+    }
+
+    suspend fun toggleEnvelopeLike(id: Int) {
+        val existing = dao.getEnvelopeById(id) ?: return
+        val now = System.currentTimeMillis()
+        val rId = existing.remoteId.ifBlank { "env_${existing.id}" }
+        dao.updateEnvelope(
+            existing.copy(
+                remoteId = rId,
+                isLiked = !existing.isLiked,
                 updatedAt = now,
                 pendingSync = true
             )
@@ -271,6 +347,21 @@ class UsRepository(
 
     suspend fun deleteMilestone(id: Int) {
         dao.softDeleteMilestoneById(id)
+        syncNow()
+    }
+
+    suspend fun toggleMilestoneLike(id: Int) {
+        val existing = dao.getMilestoneById(id) ?: return
+        val now = System.currentTimeMillis()
+        val rId = existing.remoteId.ifBlank { "milestone_${existing.id}" }
+        dao.updateMilestone(
+            existing.copy(
+                remoteId = rId,
+                isLiked = !existing.isLiked,
+                updatedAt = now,
+                pendingSync = true
+            )
+        )
         syncNow()
     }
 
@@ -355,6 +446,21 @@ class UsRepository(
         syncNow()
     }
 
+    suspend fun toggleAlbumPhotoLike(id: Int) {
+        val existing = dao.getAlbumPhotoById(id) ?: return
+        val now = System.currentTimeMillis()
+        val rId = existing.remoteId.ifBlank { "album_${existing.id}" }
+        dao.updateAlbumPhoto(
+            existing.copy(
+                remoteId = rId,
+                isLiked = !existing.isLiked,
+                updatedAt = now,
+                pendingSync = true
+            )
+        )
+        syncNow()
+    }
+
     suspend fun setBackgroundMusicFromUri(uri: Uri): String? {
         val copiedFile = copyUriToInternalFile(uri, "music", "track", ".audio") ?: return null
         preferences.updateBackgroundMusicPath(copiedFile.absolutePath)
@@ -378,6 +484,10 @@ class UsRepository(
     suspend fun selectChatTheme(themeId: String) {
         preferences.updateChatThemeId(themeId)
         syncManager.pushChatTheme(themeId)
+    }
+
+    suspend fun selectAppTheme(themeId: String) {
+        preferences.updateAppThemeId(themeId)
     }
 
     suspend fun sendTextMessage(sender: String, text: String) {
@@ -452,7 +562,72 @@ class UsRepository(
                 mediaType = "audio",
                 voiceDurationMs = durationMs.coerceAtMost(ChatMediaHelper.MAX_VOICE_DURATION_MS.toLong()),
                 timestamp = now,
+                updatedAt = now,
                 isDeleted = false,
+                pendingSync = true
+            )
+        )
+        syncNow()
+    }
+
+    suspend fun sendVideoMessage(sender: String, uri: Uri, caption: String = "") {
+        syncManager.clearChatMediaError()
+        val compressedResult = VideoMediaHelper.compressAndTrimVideoUri(
+            context = context,
+            uri = uri,
+            subfolder = "chat_videos",
+            prefix = "chat_video"
+        )
+        val payload = compressedResult.getOrElse { ex ->
+            syncManager.reportChatMediaError(
+                ex.localizedMessage ?: "Couldn't compress video under 500 KB (700 KB Base64 limit)."
+            )
+            return
+        }
+        val now = System.currentTimeMillis()
+        dao.insertChatMessage(
+            ChatMessageEntity(
+                remoteId = "msg_${UUID.randomUUID()}",
+                sender = if (sender == "Lizz") "Lizz" else "Rick",
+                text = caption.trim(),
+                mediaData = payload.base64Data,
+                localMediaPath = payload.localFilePath,
+                mediaType = "video",
+                voiceDurationMs = payload.durationMs,
+                timestamp = now,
+                updatedAt = now,
+                isDeleted = false,
+                pendingSync = true
+            )
+        )
+        syncNow()
+    }
+
+    suspend fun toggleChatMessageLike(messageId: Int, liker: String) {
+        val existing = dao.getChatMessageById(messageId) ?: return
+        val now = System.currentTimeMillis()
+        val nextLiked = !existing.isLiked
+        val normalizedLiker = if (liker == "Lizz") "Lizz" else "Rick"
+        dao.updateChatMessage(
+            existing.copy(
+                isLiked = nextLiked,
+                likedBy = if (nextLiked) normalizedLiker else null,
+                likedAt = if (nextLiked) now else null,
+                updatedAt = now,
+                pendingSync = true
+            )
+        )
+        syncNow()
+    }
+
+    suspend fun deleteChatMessage(messageId: Int) {
+        val existing = dao.getChatMessageById(messageId) ?: return
+        val now = System.currentTimeMillis()
+        dao.updateChatMessage(
+            existing.copy(
+                isDeleted = true,
+                mediaData = null,
+                updatedAt = now,
                 pendingSync = true
             )
         )

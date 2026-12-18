@@ -209,6 +209,7 @@ fun ButterflyMark(
 fun ButterflyDivider(
     modifier: Modifier = Modifier
 ) {
+    val appTheme = com.example.ui.theme.LocalUsAppTheme.current
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -220,13 +221,15 @@ fun ButterflyDivider(
                 .height(1.dp)
                 .background(
                     Brush.horizontalGradient(
-                        colors = listOf(Color.Transparent, OrchidPrimary.copy(alpha = 0.65f))
+                        colors = listOf(Color.Transparent, appTheme.glowBorder.copy(alpha = 0.65f))
                     )
                 )
         )
         ButterflyMark(
             modifier = Modifier.size(22.dp),
-            animated = true
+            animated = true,
+            wingColor = appTheme.primary,
+            highlightColor = appTheme.highlight
         )
         Box(
             modifier = Modifier
@@ -234,7 +237,7 @@ fun ButterflyDivider(
                 .height(1.dp)
                 .background(
                     Brush.horizontalGradient(
-                        colors = listOf(OrchidPrimary.copy(alpha = 0.65f), Color.Transparent)
+                        colors = listOf(appTheme.glowBorder.copy(alpha = 0.65f), Color.Transparent)
                     )
                 )
         )

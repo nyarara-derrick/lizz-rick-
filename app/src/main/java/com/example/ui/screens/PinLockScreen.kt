@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -31,7 +32,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -43,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -57,17 +58,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ui.components.ButterflyMark
 import com.example.ui.components.FloatingButterfliesOverlay
 import com.example.ui.components.PlumVelvetBackground
-import com.example.ui.theme.CrispWhiteText
-import com.example.ui.theme.ElectricLavender
 import com.example.ui.theme.ErrorBlush
-import com.example.ui.theme.LavenderPinkHighlight
-import com.example.ui.theme.OrchidPrimary
-import com.example.ui.theme.RoyalAmethystSurface
-import com.example.ui.theme.RoyalAmethystSurfaceHigh
-import com.example.ui.theme.RoyalOutline
-import com.example.ui.theme.SoftLilacText
+import com.example.ui.theme.LocalUsAppTheme
 import kotlin.math.roundToInt
 
 @Composable
@@ -75,23 +70,26 @@ fun PinLockScreen(
     enteredPin: String,
     errorMessage: String?,
     shakeTrigger: Int,
+    cooldownSeconds: Int = 0,
     onDigitPress: (String) -> Unit,
     onBackspacePress: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "heart_glow")
-    val heartScale by infiniteTransition.animateFloat(
+    val appTheme = LocalUsAppTheme.current
+    val isLockedOut = cooldownSeconds > 0
+    val infiniteTransition = rememberInfiniteTransition(label = "logo_glow")
+    val logoScale by infiniteTransition.animateFloat(
         initialValue = 0.96f,
         targetValue = 1.07f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "heart_pulse"
+        label = "logo_pulse"
     )
     val glowAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.28f,
-        targetValue = 0.65f,
+        initialValue = 0.25f,
+        targetValue = 0.58f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -125,24 +123,27 @@ fun PinLockScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(108.dp)
+                    modifier = Modifier
+                        .size(108.dp)
+                        .testTag("pin_app_logo")
+                        .semantics { contentDescription = "Us app logo" }
                 ) {
                     Box(
                         modifier = Modifier
                             .size(94.dp)
-                            .scale(heartScale)
+                            .scale(logoScale)
                             .background(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        OrchidPrimary.copy(alpha = glowAlpha),
-                                        LavenderPinkHighlight.copy(alpha = glowAlpha * 0.4f),
+                                        appTheme.primary.copy(alpha = glowAlpha),
+                                        appTheme.highlight.copy(alpha = glowAlpha * 0.4f),
                                         Color.Transparent
                                     )
                                 ),
@@ -151,18 +152,18 @@ fun PinLockScreen(
                     )
                     Surface(
                         shape = CircleShape,
-                        color = RoyalAmethystSurfaceHigh.copy(alpha = 0.88f),
-                        border = BorderStroke(1.2.dp, ElectricLavender.copy(alpha = 0.55f)),
+                        color = appTheme.surfaceHigh.copy(alpha = 0.92f),
+                        border = BorderStroke(1.2.dp, appTheme.glowBorder.copy(alpha = 0.65f)),
                         modifier = Modifier
-                            .size(68.dp)
-                            .scale(heartScale)
+                            .size(72.dp)
+                            .scale(logoScale)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Favorite,
-                                contentDescription = "Glowing heart lock emblem",
-                                tint = LavenderPinkHighlight,
-                                modifier = Modifier.size(34.dp)
+                            ButterflyMark(
+                                modifier = Modifier.size(40.dp),
+                                animated = true,
+                                wingColor = appTheme.primary,
+                                highlightColor = appTheme.highlight
                             )
                         }
                     }
@@ -171,17 +172,11 @@ fun PinLockScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = stringResource(R.string.pin_title),
+                    text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.displayMedium,
-                    color = CrispWhiteText,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.pin_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = SoftLilacText,
-                    textAlign = TextAlign.Center
+                    color = appTheme.textPrimary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("pin_app_title")
                 )
 
                 Spacer(modifier = Modifier.height(28.dp))
@@ -204,14 +199,14 @@ fun PinLockScreen(
                                 .scale(dotScale)
                                 .clip(CircleShape)
                                 .background(
-                                    if (isFilled) LavenderPinkHighlight else RoyalAmethystSurfaceHigh.copy(alpha = 0.65f)
+                                    if (isFilled) appTheme.highlight else appTheme.surfaceHigh.copy(alpha = 0.72f)
                                 )
                                 .border(
                                     width = 1.5.dp,
                                     color = when {
-                                        errorMessage != null -> ErrorBlush
-                                        isFilled -> LavenderPinkHighlight
-                                        else -> OrchidPrimary.copy(alpha = 0.55f)
+                                        errorMessage != null || isLockedOut -> ErrorBlush
+                                        isFilled -> appTheme.highlight
+                                        else -> appTheme.glowBorder.copy(alpha = 0.55f)
                                     },
                                     shape = CircleShape
                                 )
@@ -222,20 +217,39 @@ fun PinLockScreen(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Box(
-                    modifier = Modifier.height(22.dp),
+                    modifier = Modifier.heightIn(min = 44.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = errorMessage != null,
+                        visible = errorMessage != null || isLockedOut,
                         enter = fadeIn(),
                         exit = fadeOut()
                     ) {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ErrorBlush,
-                            textAlign = TextAlign.Center
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (!errorMessage.isNullOrBlank()) {
+                                Text(
+                                    text = errorMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ErrorBlush,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.testTag("pin_error_message")
+                                )
+                            }
+                            if (isLockedOut) {
+                                Text(
+                                    text = "Try again in ${cooldownSeconds}s",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = appTheme.secondary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.testTag("pin_cooldown_message")
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -258,6 +272,7 @@ fun PinLockScreen(
                         rowDigits.forEach { digit ->
                             PinDigitButton(
                                 digit = digit,
+                                enabled = !isLockedOut,
                                 onClick = { onDigitPress(digit) }
                             )
                         }
@@ -270,6 +285,7 @@ fun PinLockScreen(
                     Spacer(modifier = Modifier.size(74.dp))
                     PinDigitButton(
                         digit = "0",
+                        enabled = !isLockedOut,
                         onClick = { onDigitPress("0") }
                     )
                     Box(
@@ -278,25 +294,22 @@ fun PinLockScreen(
                             .size(74.dp)
                             .clip(CircleShape)
                             .minimumInteractiveComponentSize()
-                            .clickable(onClick = onBackspacePress)
+                            .alpha(if (isLockedOut) 0.4f else 1f)
+                            .clickable(enabled = !isLockedOut, onClick = onBackspacePress)
                             .testTag("pin_backspace_button")
                             .semantics { contentDescription = "Delete last PIN digit" }
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Backspace,
                             contentDescription = "Backspace",
-                            tint = ElectricLavender,
+                            tint = appTheme.secondary,
                             modifier = Modifier.size(26.dp)
                         )
                     }
                 }
             }
 
-            Text(
-                text = "Rick & Lizz • Est. Dec 1, 2026",
-                style = MaterialTheme.typography.labelMedium,
-                color = SoftLilacText.copy(alpha = 0.72f)
-            )
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
@@ -304,17 +317,21 @@ fun PinLockScreen(
 @Composable
 private fun PinDigitButton(
     digit: String,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
+    val appTheme = LocalUsAppTheme.current
     Surface(
         onClick = onClick,
+        enabled = enabled,
         shape = CircleShape,
-        color = RoyalAmethystSurface.copy(alpha = 0.9f),
-        border = BorderStroke(1.dp, RoyalOutline.copy(alpha = 0.9f)),
+        color = appTheme.surface.copy(alpha = 0.94f),
+        border = BorderStroke(1.dp, appTheme.outline),
         tonalElevation = 4.dp,
         modifier = Modifier
             .size(74.dp)
             .minimumInteractiveComponentSize()
+            .alpha(if (enabled) 1f else 0.4f)
             .testTag("pin_digit_$digit")
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -324,7 +341,7 @@ private fun PinDigitButton(
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Medium
                 ),
-                color = CrispWhiteText
+                color = appTheme.textPrimary
             )
         }
     }
