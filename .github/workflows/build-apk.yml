@@ -40,7 +40,9 @@ jobs:
             echo "ERROR: GOOGLE_SERVICES_JSON_B64 secret is missing"
             exit 1
           fi
-          echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
+          CLEAN_B64=$(printf '%s' "$GOOGLE_SERVICES_JSON_B64" | tr -d '[:space:]')
+          printf '%s' "$CLEAN_B64" | base64 -d > app/google-services.json
+          python3 -m json.tool app/google-services.json > /dev/null
 
       - name: Build debug APK
         env:
