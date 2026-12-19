@@ -32,17 +32,17 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-        - name: Restore google-services.json
-          env:
-            GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
-          run: |
-            if [ -z "$GOOGLE_SERVICES_JSON_B64" ]; then
-              echo "ERROR: GOOGLE_SERVICES_JSON_B64 secret is missing"
-              exit 1
-            fi
-            echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
+      - name: Restore google-services.json
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "ERROR: GOOGLE_SERVICES_JSON_B64 secret is missing"
+            exit 1
+          fi
+          echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
 
-        - name: Build debug APK
+      - name: Build debug APK
         env:
           GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8"
           AGORA_APP_ID: ${{ secrets.AGORA_APP_ID }}
